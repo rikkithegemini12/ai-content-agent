@@ -3,15 +3,13 @@
   "displayName": "AI Context Agent",
   "description": "AI agent with selective context and custom prompts using Gemini 2.5 Pro",
   "version": "0.0.1",
+  "publisher": "ZugDuk",
+  "icon": "icon.png",
   "engines": {
-    "vscode": "^1.74.0"
+    "vscode": "^1.75.0"
   },
   "categories": [
     "Other"
-  ],
-  "activationEvents": [
-    "onCommand:aiContextAgent.openPanel",
-    "onStartupFinished"
   ],
   "main": "./out/extension.js",
   "contributes": {
@@ -132,10 +130,10 @@
     "package": "vsce package"
   },
   "devDependencies": {
-    "@types/vscode": "^1.74.0",
-    "@types/node": "16.x",
-    "typescript": "^4.9.4",
-    "@vscode/vsce": "^2.15.0"
+    "@types/vscode": "^1.75.0",
+    "@types/node": "18.x",
+    "typescript": "^5.0.0",
+    "@vscode/vsce": "^2.22.0"
   },
   "dependencies": {
     "axios": "^1.6.0"
