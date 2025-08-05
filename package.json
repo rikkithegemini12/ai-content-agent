@@ -1,0 +1,143 @@
+{
+  "name": "ai-context-agent",
+  "displayName": "AI Context Agent",
+  "description": "AI agent with selective context and custom prompts using Gemini 2.5 Pro",
+  "version": "0.0.1",
+  "engines": {
+    "vscode": "^1.74.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "activationEvents": [
+    "onCommand:aiContextAgent.openPanel",
+    "onStartupFinished"
+  ],
+  "main": "./out/extension.js",
+  "contributes": {
+    "commands": [
+      {
+        "command": "aiContextAgent.openPanel",
+        "title": "Open AI Context Agent",
+        "category": "AI Agent"
+      },
+      {
+        "command": "aiContextAgent.refreshFiles",
+        "title": "Refresh Files",
+        "category": "AI Agent",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "aiContextAgent.toggleFile",
+        "title": "Toggle File Selection",
+        "category": "AI Agent"
+      }
+    ],
+    "keybindings": [
+      {
+        "command": "aiContextAgent.openPanel",
+        "key": "ctrl+shift+a",
+        "mac": "cmd+shift+a"
+      }
+    ],
+    "views": {
+      "aiContextAgent": [
+        {
+          "id": "aiContextAgent.panel",
+          "name": "AI Agent Chat",
+          "type": "webview"
+        },
+        {
+          "id": "aiContextAgent.fileExplorer",
+          "name": "Context Files",
+          "type": "tree"
+        }
+      ]
+    },
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "aiContextAgent",
+          "title": "AI Context Agent",
+          "icon": "$(robot)"
+        }
+      ]
+    },
+    "menus": {
+      "view/title": [
+        {
+          "command": "aiContextAgent.refreshFiles",
+          "when": "view == aiContextAgent.fileExplorer",
+          "group": "navigation"
+        }
+      ],
+      "view/item/context": [
+        {
+          "command": "aiContextAgent.toggleFile",
+          "when": "view == aiContextAgent.fileExplorer && viewItem == file",
+          "group": "inline"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "AI Context Agent",
+      "properties": {
+        "aiContextAgent.geminiApiKey": {
+          "type": "string",
+          "default": "",
+          "description": "Gemini API Key",
+          "order": 1
+        },
+        "aiContextAgent.prompts": {
+          "type": "object",
+          "default": {
+            "architect": "You are a software architect. Focus on high-level design, architecture patterns, and system structure. Provide clear, well-structured solutions with proper separation of concerns.",
+            "coder": "You are an expert programmer. Write clean, efficient, and well-documented code. Follow best practices and coding standards for the given language.",
+            "debug": "You are a debugging expert. Analyze code for bugs, performance issues, and potential problems. Provide specific solutions and explanations.",
+            "reviewer": "You are a code reviewer. Analyze code quality, suggest improvements, identify potential issues, and ensure best practices are followed.",
+            "refactor": "You are a refactoring specialist. Improve code structure, readability, and maintainability while preserving functionality."
+          },
+          "description": "Custom prompts for different AI agent roles",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "order": 2
+        },
+        "aiContextAgent.maxFileSize": {
+          "type": "number",
+          "default": 50000,
+          "description": "Maximum file size in bytes to include in context",
+          "order": 3
+        },
+        "aiContextAgent.excludePatterns": {
+          "type": "array",
+          "default": [
+            "**/node_modules/**",
+            "**/dist/**",
+            "**/build/**",
+            "**/.git/**",
+            "**/*.log",
+            "**/*.lock"
+          ],
+          "description": "File patterns to exclude from context selection",
+          "order": 4
+        }
+      }
+    }
+  },
+  "scripts": {
+    "vscode:prepublish": "npm run compile",
+    "compile": "tsc -p ./",
+    "watch": "tsc -watch -p ./",
+    "package": "vsce package"
+  },
+  "devDependencies": {
+    "@types/vscode": "^1.74.0",
+    "@types/node": "16.x",
+    "typescript": "^4.9.4",
+    "@vscode/vsce": "^2.15.0"
+  },
+  "dependencies": {
+    "axios": "^1.6.0"
+  }
+}
