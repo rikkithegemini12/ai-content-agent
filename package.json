@@ -29,6 +29,18 @@
         "command": "aiContextAgent.toggleFile",
         "title": "Toggle File Selection",
         "category": "AI Agent"
+      },
+      {
+        "command": "aiContextAgent.selectAllFiles",
+        "title": "Select All Files",
+        "category": "AI Agent",
+        "icon": "$(check-all)"
+      },
+      {
+        "command": "aiContextAgent.deselectAllFiles",
+        "title": "Deselect All Files",
+        "category": "AI Agent",
+        "icon": "$(clear-all)"
       }
     ],
     "keybindings": [
@@ -64,9 +76,19 @@
     "menus": {
       "view/title": [
         {
+          "command": "aiContextAgent.selectAllFiles",
+          "when": "view == aiContextAgent.fileExplorer",
+          "group": "navigation@1"
+        },
+        {
+          "command": "aiContextAgent.deselectAllFiles",
+          "when": "view == aiContextAgent.fileExplorer",
+          "group": "navigation@2"
+        },
+        {
           "command": "aiContextAgent.refreshFiles",
           "when": "view == aiContextAgent.fileExplorer",
-          "group": "navigation"
+          "group": "navigation@3"
         }
       ],
       "view/item/context": [
@@ -89,11 +111,11 @@
         "aiContextAgent.prompts": {
           "type": "object",
           "default": {
-            "architect": "You are a software architect. Focus on high-level design, architecture patterns, and system structure. Provide clear, well-structured solutions with proper separation of concerns.",
-            "coder": "You are an expert programmer. Write clean, efficient, and well-documented code. Follow best practices and coding standards for the given language.",
-            "debug": "You are a debugging expert. Analyze code for bugs, performance issues, and potential problems. Provide specific solutions and explanations.",
-            "reviewer": "You are a code reviewer. Analyze code quality, suggest improvements, identify potential issues, and ensure best practices are followed.",
-            "refactor": "You are a refactoring specialist. Improve code structure, readability, and maintainability while preserving functionality."
+            "architect": "Промпт для архитектора",
+            "coder": "Промпт для кодера",
+            "debug": "Промпт для дебагера",
+            "reviewer": "Промпт для ревьювера",
+            "refactor": "Промпт для рефактора"
           },
           "description": "Custom prompts for different AI agent roles",
           "additionalProperties": {
@@ -117,8 +139,32 @@
             "**/*.log",
             "**/*.lock"
           ],
-          "description": "File patterns to exclude from context selection",
+          "description": "File patterns to exclude from context selection (uses glob patterns).",
           "order": 4
+        },
+        "aiContextAgent.customExcludePatterns": {
+          "type": "array",
+          "default": [
+            "*.jpg",
+            "*.jpeg",
+            "*.png",
+            "*.gif",
+            "*.svg",
+            "*.ico",
+            "*.webp",
+            "*.pdf",
+            "*.zip",
+            "*.gz",
+            ".vscode/",
+            "tmp/",
+            "cache/",
+            "*.tmp",
+            "*.temp",
+            "*.bak",
+            "*.bkp"
+          ],
+          "description": "Additional user-defined patterns to exclude files and folders from the context (uses .gitignore syntax).",
+          "order": 5
         }
       }
     }
@@ -130,12 +176,13 @@
     "package": "vsce package"
   },
   "devDependencies": {
-    "@types/vscode": "^1.75.0",
     "@types/node": "18.x",
-    "typescript": "^5.0.0",
-    "@vscode/vsce": "^2.22.0"
+    "@types/vscode": "^1.75.0",
+    "@vscode/vsce": "^2.22.0",
+    "typescript": "^5.0.0"
   },
   "dependencies": {
-    "axios": "^1.6.0"
+    "axios": "^1.6.0",
+    "ignore": "^7.0.5"
   }
 }

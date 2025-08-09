@@ -1,30 +1,36 @@
+// src/fileTreeProvider.ts
+
 import * as vscode from 'vscode';
 import * as path from 'path';
 import * as fs from 'fs';
+import ignore, { Ignore } from 'ignore';
+
+// Определяем тип для узла дерева, чтобы избежать ошибок 'unknown'
+type TreeNode = {
+    name: string;
+    children: Map<string, TreeNode>;
+    isFile: boolean;
+};
 
 export class FileItem extends vscode.TreeItem {
-    public isSelected: boolean = false;
-    
     constructor(
         public readonly label: string,
-        public readonly collapsibleState: vscode.TreeItemCollapsibleState,
         public readonly resourceUri: vscode.Uri,
-        public readonly isDirectory: boolean = false
+        public readonly isDirectory: boolean,
+        public isSelected: boolean,
+        public readonly collapsibleState: vscode.TreeItemCollapsibleState
     ) {
         super(label, collapsibleState);
-        
-        this.contextValue = isDirectory ? 'directory' : 'file';
         this.tooltip = this.resourceUri.fsPath;
-        
+        this.contextValue = isDirectory ? 'directory' : 'file';
+
         if (!isDirectory) {
-            this.command = {
-                command: 'vscode.open',
-                title: 'Open',
-                arguments: [this.resourceUri]
-            };
+            this.checkboxState = isSelected
+                ? vscode.TreeItemCheckboxState.Checked
+                : vscode.TreeItemCheckboxState.Unchecked;
         }
-        
-        this.iconPath = isDirectory 
+
+        this.iconPath = isDirectory
             ? new vscode.ThemeIcon('folder')
             : vscode.ThemeIcon.File;
     }
@@ -33,95 +39,107 @@ export class FileItem extends vscode.TreeItem {
 export class FileTreeProvider implements vscode.TreeDataProvider<FileItem> {
     private _onDidChangeTreeData: vscode.EventEmitter<FileItem | undefined | null | void> = new vscode.EventEmitter<FileItem | undefined | null | void>();
     readonly onDidChangeTreeData: vscode.Event<FileItem | undefined | null | void> = this._onDidChangeTreeData.event;
-    
-    private selectedFiles: Set<string> = new Set();
-    private fileCache: Map<string, FileItem[]> = new Map();
 
-    constructor() {}
+    private selectedFiles: Set<string> = new Set();
+    private allFiles: string[] = [];
+
+    constructor(private workspaceRoot: string) {
+        this.refresh();
+    }
 
     refresh(): void {
-        this.fileCache.clear();
-        this._onDidChangeTreeData.fire();
+        this.populateFilesAndSelectByDefault();
     }
 
     getTreeItem(element: FileItem): vscode.TreeItem {
-        // Update checkbox state
-        if (!element.isDirectory) {
-            element.checkboxState = this.selectedFiles.has(element.resourceUri.fsPath) 
-                ? vscode.TreeItemCheckboxState.Checked 
-                : vscode.TreeItemCheckboxState.Unchecked;
-        }
         return element;
     }
 
     async getChildren(element?: FileItem): Promise<FileItem[]> {
-        if (!vscode.workspace.workspaceFolders) {
+        if (!this.workspaceRoot) {
+            vscode.window.showInformationMessage('No folder or workspace opened');
             return [];
         }
 
-        const workspaceRoot = vscode.workspace.workspaceFolders[0].uri.fsPath;
-        const targetPath = element ? element.resourceUri.fsPath : workspaceRoot;
-        
-        // Check cache
-        if (this.fileCache.has(targetPath)) {
-            return this.fileCache.get(targetPath)!;
-        }
+        const dirPath = element ? element.resourceUri.fsPath : this.workspaceRoot;
+        const ig = this.getIgnoreRules();
 
-        try {
-            const items = await this.getDirectoryContents(targetPath);
-            this.fileCache.set(targetPath, items);
-            return items;
-        } catch (error) {
-            console.error('Error reading directory:', error);
-            return [];
-        }
-    }
-
-    private async getDirectoryContents(dirPath: string): Promise<FileItem[]> {
-        const config = vscode.workspace.getConfiguration('aiContextAgent');
-        const excludePatterns = config.get<string[]>('excludePatterns', []);
-        
         const entries = await fs.promises.readdir(dirPath, { withFileTypes: true });
         const items: FileItem[] = [];
 
         for (const entry of entries) {
             const fullPath = path.join(dirPath, entry.name);
-            const relativePath = path.relative(vscode.workspace.workspaceFolders![0].uri.fsPath, fullPath);
-            
-            // Check exclude patterns
-            if (this.shouldExclude(relativePath, excludePatterns)) {
+            const relativePath = path.relative(this.workspaceRoot, fullPath);
+
+            if (ig.ignores(relativePath)) {
                 continue;
             }
 
-            const uri = vscode.Uri.file(fullPath);
             const isDirectory = entry.isDirectory();
-            
-            const item = new FileItem(
-                entry.name,
-                isDirectory ? vscode.TreeItemCollapsibleState.Collapsed : vscode.TreeItemCollapsibleState.None,
-                uri,
-                isDirectory
-            );
+            const isSelected = this.selectedFiles.has(fullPath);
+            const collapsibleState = isDirectory
+                ? vscode.TreeItemCollapsibleState.Collapsed
+                : vscode.TreeItemCollapsibleState.None;
 
-            items.push(item);
+            items.push(new FileItem(entry.name, vscode.Uri.file(fullPath), isDirectory, isSelected, collapsibleState));
         }
 
-        // Sort: directories first, then files
         return items.sort((a, b) => {
-            if (a.isDirectory && !b.isDirectory) return -1;
-            if (!a.isDirectory && b.isDirectory) return 1;
+            if (a.isDirectory !== b.isDirectory) {
+                return a.isDirectory ? -1 : 1;
+            }
             return a.label.localeCompare(b.label);
         });
     }
 
-    private shouldExclude(relativePath: string, patterns: string[]): boolean {
-        return patterns.some(pattern => {
-            const regex = new RegExp(pattern.replace(/\*\*/g, '.*').replace(/\*/g, '[^/]*'));
-            return regex.test(relativePath);
-        });
+    private getIgnoreRules(): Ignore {
+        const config = vscode.workspace.getConfiguration('aiContextAgent');
+        const customExcludePatterns = config.get<string[]>('customExcludePatterns', []);
+
+        const ig = ignore();
+
+        const gitignorePath = path.join(this.workspaceRoot, '.gitignore');
+        if (fs.existsSync(gitignorePath)) {
+            ig.add(fs.readFileSync(gitignorePath).toString());
+        }
+
+        ig.add(customExcludePatterns);
+        
+        // Добавим стандартные исключения, которые всегда полезны
+        ig.add(['.git/', '.vscode/']);
+
+        return ig;
     }
 
-    toggleFileSelection(filePath: string): void {
+    private async populateFilesAndSelectByDefault(): Promise<void> {
+        this.allFiles = await this.findAllFiles(this.workspaceRoot, this.getIgnoreRules());
+        this.selectedFiles = new Set(this.allFiles);
+        this._onDidChangeTreeData.fire();
+    }
+
+    private async findAllFiles(dir: string, ig: Ignore): Promise<string[]> {
+        let results: string[] = [];
+        const list = await fs.promises.readdir(dir, { withFileTypes: true });
+
+        for (const file of list) {
+            const fullPath = path.join(dir, file.name);
+            const relativePath = path.relative(this.workspaceRoot, fullPath);
+
+            if (ig.ignores(relativePath)) {
+                continue;
+            }
+
+            if (file.isDirectory()) {
+                results = results.concat(await this.findAllFiles(fullPath, ig));
+            } else {
+                results.push(fullPath);
+            }
+        }
+        return results;
+    }
+
+    toggleFileSelection(item: FileItem): void {
+        const filePath = item.resourceUri.fsPath;
         if (this.selectedFiles.has(filePath)) {
             this.selectedFiles.delete(filePath);
         } else {
@@ -130,13 +148,53 @@ export class FileTreeProvider implements vscode.TreeDataProvider<FileItem> {
         this._onDidChangeTreeData.fire();
     }
 
-    getSelectedFiles(): string[] {
-        return Array.from(this.selectedFiles);
+    selectAll(): void {
+        this.selectedFiles = new Set(this.allFiles);
+        this._onDidChangeTreeData.fire();
     }
 
-    setSelectedFiles(files: string[]): void {
-        this.selectedFiles = new Set(files);
+    deselectAll(): void {
+        this.selectedFiles.clear();
         this._onDidChangeTreeData.fire();
+    }
+
+    public generateFileTreeString(): string {
+        if (this.selectedFiles.size === 0) {
+            return "No files selected for context.\n";
+        }
+
+        const root: TreeNode = { name: path.basename(this.workspaceRoot), children: new Map(), isFile: false };
+        const selectedRelativePaths = Array.from(this.selectedFiles).map(f => path.relative(this.workspaceRoot, f));
+
+        for (const filePath of selectedRelativePaths) {
+            const parts = filePath.split(path.sep);
+            let currentNode: TreeNode = root;
+            for (let i = 0; i < parts.length; i++) {
+                const part = parts[i];
+                if (!currentNode.children.has(part)) {
+                    const isFile = i === parts.length - 1;
+                    currentNode.children.set(part, { name: part, children: new Map(), isFile });
+                }
+                currentNode = currentNode.children.get(part)!;
+            }
+        }
+
+        function buildTree(node: TreeNode, prefix = ''): string {
+            let result = '';
+            const children = Array.from(node.children.values()).sort((a, b) => a.name.localeCompare(b.name));
+            children.forEach((child, index) => {
+                const isLast = index === children.length - 1;
+                const connector = isLast ? '└── ' : '├── ';
+                const newPrefix = prefix + (isLast ? '    ' : '│   ');
+                result += `${prefix}${connector}${child.name}\n`;
+                if (!child.isFile) {
+                    result += buildTree(child, newPrefix);
+                }
+            });
+            return result;
+        }
+        
+        return `${root.name}/\n` + buildTree(root);
     }
 
     async getSelectedFilesContent(): Promise<{ path: string; content: string }[]> {
@@ -144,31 +202,31 @@ export class FileTreeProvider implements vscode.TreeDataProvider<FileItem> {
         const maxFileSize = config.get<number>('maxFileSize', 50000);
         const result: { path: string; content: string }[] = [];
 
-        for (const filePath of this.selectedFiles) {
+        const sortedFiles = Array.from(this.selectedFiles).sort();
+
+        for (const filePath of sortedFiles) {
             try {
                 const stats = await fs.promises.stat(filePath);
                 if (stats.size > maxFileSize) {
                     result.push({
-                        path: filePath,
+                        path: path.relative(this.workspaceRoot, filePath),
                         content: `[File too large: ${stats.size} bytes, max: ${maxFileSize} bytes]`
                     });
                     continue;
                 }
 
                 const content = await fs.promises.readFile(filePath, 'utf-8');
-                const relativePath = path.relative(vscode.workspace.workspaceFolders![0].uri.fsPath, filePath);
                 result.push({
-                    path: relativePath,
+                    path: path.relative(this.workspaceRoot, filePath),
                     content: content
                 });
-            } catch (error) {
+            } catch (error: any) {
                 result.push({
-                    path: filePath,
-                    content: `[Error reading file: ${error}]`
+                    path: path.relative(this.workspaceRoot, filePath),
+                    content: `[Error reading file: ${error.message}]`
                 });
             }
         }
-
         return result;
     }
 }
