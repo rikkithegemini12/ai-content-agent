@@ -22,7 +22,6 @@ export class GeminiService {
     constructor() {
         this.updateApiKey();
 
-        // Listen for configuration changes for API key
         vscode.workspace.onDidChangeConfiguration((e) => {
             if (e.affectsConfiguration('aiContextAgent.geminiApiKey')) {
                 this.updateApiKey();
@@ -35,17 +34,12 @@ export class GeminiService {
         this.apiKey = config.get<string>('geminiApiKey', '') || '';
     }
 
-    /**
-     * Генерация ответа от модели. modelName — например "gemini-2.0" или ваша модель.
-     * rolePrompt — системный промпт (role.prompt), temperature — из роли.
-     * fileContents — опционально: массив { path, content } для включения в контекст.
-     * history — опционально: предыдущие сообщения (ChatMessage[])
-     */
     public async generateResponse(
         modelName: string,
         userMessage: string,
         rolePrompt: string | undefined,
         temperature: number | undefined,
+        fileTreeString: string,
         fileContents?: { path: string; content: string }[],
         history?: ChatMessage[]
     ): Promise<GeminiResult> {
@@ -54,73 +48,74 @@ export class GeminiService {
         }
 
         try {
-            // Формируем большой контекст — системный промпт + файлы + пользовательское сообщение
-            let contextText = '';
+            const userParts: { text: string }[] = [];
 
-            if (rolePrompt) {
-                contextText += `System: ${rolePrompt}\n\n`;
-            }
+            userParts.push({ text: `This is the file structure of the project:\n\`\`\`\n${fileTreeString}\`\`\`` });
 
             if (fileContents && fileContents.length > 0) {
-                contextText += 'ProjectFiles:\n';
+                let contentText = '\nHere is the content of the currently selected files:\n';
                 for (const f of fileContents) {
                     const normalizedPath = f.path.replace(/\\/g, '/');
-                    contextText += `\n--- ${normalizedPath} ---\n${f.content}\n`;
+                    contentText += `\n--- ${normalizedPath} ---\n${f.content}\n`;
                 }
-                contextText += '\n';
+                userParts.push({ text: contentText });
+            } else {
+                userParts.push({ text: '\nNo files are currently selected. You can request to read files using the `read_file` action.' });
             }
 
-            contextText += `User: ${userMessage}`;
+            userParts.push({ text: `\nMy request is: "${userMessage}"\n\nPlease provide your response as a single JSON object.` });
 
-            // Сборка payload под Gemini API
             const payload: any = {
-                contents: [
-                    {
-                        role: 'user',
-                        parts: [{ text: contextText }]
-                    }
-                ],
+                contents: [],
                 generationConfig: {
+                    responseMimeType: "application/json",
                     temperature: typeof temperature === 'number' ? temperature : 0.7,
-                    topK: 40,
                     topP: 0.95,
-                    maxOutputTokens: 4096
-                }
+                    topK: 40,
+                    maxOutputTokens: 8192,
+                },
+                // NOTE: The user requested `thinkingConfig`. This is a feature of the Vertex AI SDK/API
+                // and is not available in the `generativelanguage.googleapis.com` REST API endpoint.
+                // Therefore, it is omitted here.
             };
 
-            // Если передана история — конкатенируем (простая стратегия)
-            if (history && history.length > 0) {
-                payload.contents = [...history.map(h => ({ role: h.role, parts: h.parts })), payload.contents[0]];
+            if (rolePrompt) {
+                payload.systemInstruction = {
+                    parts: [{ text: rolePrompt }]
+                };
             }
+
+            if (history && history.length > 0) {
+                payload.contents.push(...history);
+            }
+
+            payload.contents.push({
+                role: 'user',
+                parts: userParts
+            });
 
             const url = `${this.baseUrl}/${modelName}:generateContent?key=${this.apiKey}`;
 
             const response = await axios.post(url, payload, {
                 headers: { 'Content-Type': 'application/json' },
-                timeout: 60000
+                timeout: 120000 // Increased timeout for complex agentic generation
             });
 
-            // Попытка извлечь текст ответа
             let text = '';
-            if (response.data?.candidates && response.data.candidates.length > 0) {
-                const candidate = response.data.candidates[0];
-                if (candidate?.content?.parts && candidate.content.parts.length > 0) {
-                    text = candidate.content.parts.map((p: any) => p.text).join('\n');
-                } else if (typeof candidate === 'string') {
-                    text = candidate;
-                } else {
-                    text = JSON.stringify(candidate).slice(0, 1000);
-                }
-            } else if (response.data?.output?.[0]?.content?.[0]?.text) {
-                // на случай другого формата ответа
-                text = response.data.output[0].content[0].text;
+            if (response.data?.candidates?.[0]?.content?.parts?.[0]?.text) {
+                text = response.data.candidates[0].content.parts[0].text;
             } else {
-                text = JSON.stringify(response.data).slice(0, 1000);
+                const errorText = `Error: Model returned an unexpected response format. Raw data: ${JSON.stringify(response.data)}`;
+                console.error(errorText);
+                text = JSON.stringify({
+                    actions: [{
+                        type: 'message',
+                        payload: { text: errorText }
+                    }]
+                });
             }
 
-            // Возвращаем текст и debug-информацию
             const debugConfig = vscode.workspace.getConfiguration('aiContextAgent').get<boolean>('debugMode', true);
-
             if (debugConfig) {
                 return {
                     text,
@@ -143,7 +138,6 @@ export class GeminiService {
         }
     }
 
-    // Реюз существующих утилит для операций с файлами/командами
     public async executeFileOperation(operation: 'read' | 'write' | 'create', filePath: string, content?: string): Promise<string> {
         try {
             const fs = require('fs').promises;

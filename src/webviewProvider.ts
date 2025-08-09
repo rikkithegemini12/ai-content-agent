@@ -1,7 +1,10 @@
 // src/webviewProvider.ts
 import * as vscode from 'vscode';
 import { FileTreeProvider } from './fileTreeProvider';
-import { GeminiService } from './geminiService';
+import { GeminiService, ChatMessage } from './geminiService';
+import * as path from 'path'; // Добавьте этот импорт, если его нет
+
+type AgentStatus = 'idle' | 'awaiting_model_response' | 'awaiting_user_approval' | 'executing_actions';
 
 type AgentAction = {
     type: 'read_file' | 'write_file' | 'create_file' | 'run_command' | 'message' | 'noop';
@@ -11,15 +14,23 @@ type AgentAction = {
 
 type AgentRun = {
     id: string;
+    status: AgentStatus;
     userRequest: string;
     roleKey: string;
     modelName: string;
+    preparedContext?: {
+        modelName: string;
+        userMessage: string;
+        rolePrompt?: string;
+        temperature: number;
+        fileTreeString: string; // Added
+        fileContents?: { path: string; content: string }[];
+        history?: ChatMessage[];
+    };
     actionsQueue: AgentAction[];
     completedActions: AgentAction[];
-    logs: string[]; // human readable logs
-    debugSteps: any[]; // raw debug trace entries
-    mode: 'auto' | 'step';
-    running: boolean;
+    logs: string[];
+    debugMode: boolean;
 };
 
 export class WebviewProvider implements vscode.WebviewViewProvider {
@@ -36,552 +47,574 @@ export class WebviewProvider implements vscode.WebviewViewProvider {
 
     public resolveWebviewView(webviewView: vscode.WebviewView): void {
         this.webview = webviewView.webview;
+        const extensionUri = this.context.extensionUri;
+
         this.webview.options = {
             enableScripts: true,
-            localResourceRoots: [this.context.extensionUri]
+            localResourceRoots: [
+                vscode.Uri.joinPath(extensionUri, 'node_modules'),
+                vscode.Uri.joinPath(extensionUri, 'out'),
+                vscode.Uri.joinPath(extensionUri, 'media')
+            ]
         };
 
-        this.webview.html = this.getWebviewContent();
+        this.webview.html = this.getWebviewContent(this.webview, extensionUri);
 
         this.webview.onDidReceiveMessage(async (message) => {
             try {
                 switch (message.command) {
-                    case 'getPrompts':
-                        return this.sendRoles();
+                    case 'getInitialState':
+                        this.sendInitialState();
+                        break;
                     case 'sendMessage':
-                        return this.startAgentRun(message);
+                        this.startAgentRun(message.text, message.selectedRole, message.model, message.debugMode);
+                        break;
                     case 'nextStep':
-                        return this.executeNextStep();
-                    case 'toggleDebug':
-                        return this.toggleDebug(message.value);
-                    case 'setMode':
-                        return this.setMode(message.mode);
-                    case 'clearHistory':
-                        return this.clearHistory();
-                    case 'requestFileContent':
-                        return this.handleFileRequest(message.path);
-                    default:
-                        console.warn('Unknown message from webview', message);
+                        this.executeNextStep();
+                        break;
+                    case 'updateDebugMode':
+                        await vscode.workspace.getConfiguration('aiContextAgent').update('debugMode', message.value, vscode.ConfigurationTarget.Global);
+                        if (this.agentRun) this.agentRun.debugMode = message.value;
+                        this.postSystemMessage(`Debug mode set to ${message.value}`);
+                        break;
+                    case 'clearChat':
+                        this.agentRun = undefined;
+                        this.webview?.postMessage({ command: 'clear' });
+                        break;
                 }
             } catch (err: any) {
-                this.postDebug({ type: 'error', error: err.message || String(err) });
+                this.postErrorMessage(err.message || String(err));
             }
         });
     }
 
-    // Отправить роли из настроек в webview
-    private async sendRoles(): Promise<void> {
+    private async sendInitialState(): Promise<void> {
         const config = vscode.workspace.getConfiguration('aiContextAgent');
         const roles = config.get<Record<string, { prompt: string; temperature: number }>>('roles', {});
         const debugMode = config.get<boolean>('debugMode', true);
-        this.webview?.postMessage({ command: 'promptsReceived', roles, debugMode });
+        this.webview?.postMessage({ command: 'initialState', roles, debugMode });
     }
 
-    // Начать новый агентский run
-    private async startAgentRun(message: any): Promise<void> {
-        const { text, selectedRole, model } = message;
+    private async startAgentRun(text: string, selectedRole: string, model: string, debugMode: boolean): Promise<void> {
         const config = vscode.workspace.getConfiguration('aiContextAgent');
         const roles = config.get<Record<string, { prompt: string; temperature: number }>>('roles', {});
         const roleConfig = roles[selectedRole] || { prompt: '', temperature: 0.7 };
+        const fileTreeScope = config.get<string>('fileTreeScope', 'selected');
 
-        // Сформировать контекст: дерево выбранных файлов + содержимое выбранных файлов
-        const fileTreeString = this.fileTreeProvider.generateFileTreeString();
+        const fileTreeString = fileTreeScope === 'full'
+            ? this.fileTreeProvider.generateFullFileTreeString()
+            : this.fileTreeProvider.generateSelectedFileTreeString();
+            
         const fileContents = await this.fileTreeProvider.getSelectedFilesContent();
 
-        // Создаём новый run
         const runId = `run_${Date.now()}`;
         this.agentRun = {
             id: runId,
+            status: 'idle',
             userRequest: text,
             roleKey: selectedRole,
-            modelName: model || 'gemini-2.0',
+            modelName: model,
             actionsQueue: [],
             completedActions: [],
-            logs: [],
-            debugSteps: [],
-            mode: 'step',
-            running: false
+            logs: [`[${runId}] New run started. Role: ${selectedRole}, Model: ${model}, Debug: ${debugMode}`],
+            debugMode: debugMode,
         };
 
-        // Логируем входные данные (и в DEBUG показываем полный контекст)
-        this.log(`=== Agent Run ${runId} started ===`);
-        this.log(`Role: ${selectedRole} (temp=${roleConfig.temperature})`);
-        this.log(`Model: ${this.agentRun.modelName}`);
-        this.log(`User request: ${text}`);
-        this.log('Project structure (selected):\n' + fileTreeString);
+        this.postUserMessage(text);
 
-        // Отправим предварительный контекст в чат (в виде одного сообщения)
-        const showDebug = config.get<boolean>('debugMode', true);
-        if (showDebug) {
-            const fullContext = {
-                systemPrompt: roleConfig.prompt,
-                projectTree: fileTreeString,
-                selectedFiles: fileContents.map(f => ({ path: f.path })),
-                userRequest: text
-            };
-            this.postDebug({ type: 'initial_context', data: fullContext });
-        }
+        const fullContext = {
+            modelName: model,
+            userMessage: text,
+            rolePrompt: roleConfig.prompt,
+            temperature: roleConfig.temperature,
+            fileTreeString: fileTreeString,
+            fileContents: fileContents,
+            history: []
+        };
 
-        // Теперь делаем первый вызов модели
-        this.agentRun.running = true;
-        this.postChat({ from: 'system', text: `Запрос отправлен роли "${selectedRole}" (mode=${this.agentRun.mode}).` });
+        this.agentRun.preparedContext = fullContext;
 
-        try {
-            const response = await this.geminiService.generateResponse(
-                this.agentRun.modelName,
-                text,
-                roleConfig.prompt,
-                roleConfig.temperature,
-                fileContents,
-                [] // history empty for now
-            );
-
-            // Записываем debug payload если есть
-            if (response.debug) {
-                this.agentRun.debugSteps.push({ step: 'model_response', debug: response.debug });
-                this.postDebug({ type: 'model_payload', data: response.debug });
-            }
-
-            // Добавим ответ модели в лог/чат
-            this.log(`Model response:\n${response.text}`);
-            this.postChat({ from: 'model', text: response.text });
-
-            // Попробуем распарсить действия, которые модель может предложить
-            const actions = this.parseActionsFromModel(response.text);
-            if (actions.length > 0) {
-                this.log(`Model proposed ${actions.length} action(s).`);
-                this.agentRun.actionsQueue.push(...actions);
+        if (this.agentRun.debugMode) {
+            this.agentRun.status = 'awaiting_user_approval';
+            // --- НОВОЕ: Формируем детальный предпросмотр содержимого файлов ---
+            let fileContentPreview = '';
+            if (fileContents.length > 0) {
+                fileContentPreview += '**Содержимое выбранных файлов для отправки:**\n\n';
+                for (const file of fileContents) {
+                    // Используем язык файла для подсветки синтаксиса в markdown
+                    const lang = path.extname(file.path).substring(1) || 'text';
+                    fileContentPreview += `\`\`\`${lang}\n--- ${file.path} ---\n${file.content}\n\`\`\`\n\n`;
+                }
             } else {
-                this.log('No explicit actions found in model response.');
+                fileContentPreview = '**Содержимое 0 выбранных файлов будет отправлено.**';
             }
+            // --- КОНЕЦ НОВОГО БЛОКА ---
+            const previewText = `
+## Контекст для модели (DEBUG)
 
-            // Если режим авто — выполняем по очереди
-            const executionMode = this.agentRun.mode;
-            if (executionMode === 'auto') {
-                await this.executeAllActions();
-            } else {
-                // в step-by-step — просто информируем об очереди
-                this.postChat({ from: 'system', text: `Actions in queue: ${this.agentRun.actionsQueue.length}. Нажмите Next Step для выполнения следующего шага.` });
-            }
-        } catch (err: any) {
-            this.log(`Error during model call: ${err.message || String(err)}`);
-            this.postDebug({ type: 'error', error: err.message || String(err) });
-        } finally {
-            // run не завершён — ждём действий (если в step mode)
-            this.agentRun.running = true;
+**Роль:** ${selectedRole}
+**Модель:** ${model}
+**Температура:** ${roleConfig.temperature}
+**Режим структуры файлов:** ${fileTreeScope}
+**Системный промпт:**
+\`\`\`
+${roleConfig.prompt}
+\`\`\`
+**Структура файлов:**
+\`\`\`
+${fileTreeString}
+\`\`\`
+**Содержимое ${fileContents.length} выбранных файлов будет отправлено.**
+
+Нажмите "Next Step", чтобы отправить этот контекст модели.
+            `;
+            this.postSystemMessage(previewText, true);
+            this.updateUIState();
+        } else {
+            this.agentRun.status = 'awaiting_model_response';
+            this.updateUIState();
+            this.postSystemMessage(`Отправка запроса модели ${model}...`);
+            await this.executeNextStep();
         }
     }
 
-    // Выполнить все действия подряд (авто-режим)
+    private async executeNextStep(): Promise<void> {
+        if (!this.agentRun) {
+            this.postErrorMessage('No active agent run.');
+            return;
+        }
+
+        const currentStatus = this.agentRun.status;
+        this.agentRun.logs.push(`Executing step from status: ${currentStatus}`);
+
+        try {
+            if (currentStatus === 'awaiting_user_approval') {
+                this.agentRun.status = 'awaiting_model_response';
+                this.updateUIState();
+                this.postSystemMessage(`Отправка запроса модели ${this.agentRun.modelName}...`);
+
+                const ctx = this.agentRun.preparedContext!;
+                const response = await this.geminiService.generateResponse(
+                    ctx.modelName,
+                    ctx.userMessage,
+                    ctx.rolePrompt,
+                    ctx.temperature,
+                    ctx.fileTreeString,
+                    ctx.fileContents,
+                    ctx.history
+                );
+
+                this.postModelMessage(`\`\`\`json\n${response.text}\n\`\`\``);
+
+                const actions = this.parseActionsFromModel(response.text);
+                if (actions.length > 0) {
+                    this.agentRun.actionsQueue.push(...actions);
+                    this.agentRun.status = 'executing_actions';
+                    this.postSystemMessage(`Модель предложила ${actions.length} действий. Нажмите "Next Step" для выполнения.`);
+                } else {
+                    this.agentRun.status = 'idle';
+                    this.postSystemMessage('Модель не предложила действий. Задание завершено.');
+                }
+
+                if (!this.agentRun.debugMode && this.agentRun.actionsQueue.length > 0) {
+                    await this.executeAllActions();
+                }
+
+            } else if (currentStatus === 'executing_actions') {
+                const action = this.agentRun.actionsQueue.shift();
+                if (!action) {
+                    this.agentRun.status = 'idle';
+                    this.postSystemMessage('Все действия выполнены.');
+                    this.updateUIState();
+                    return;
+                }
+
+                this.postSystemMessage(`Выполнение: \`${action.type}\`\n\`\`\`json\n${JSON.stringify(action.payload || {}, null, 2)}\n\`\`\``, true);
+
+                const result = await this.performAction(action);
+                this.agentRun.completedActions.push(action);
+                this.agentRun.logs.push(`Action ${action.type} result: ${result}`);
+
+                this.postSystemMessage(`Результат:\n\`\`\`\n${result}\n\`\`\``, true);
+
+                if (this.agentRun.actionsQueue.length === 0) {
+                    this.agentRun.status = 'idle';
+                    this.postSystemMessage('Все действия выполнены.');
+                }
+
+                if (!this.agentRun.debugMode && this.agentRun.actionsQueue.length > 0) {
+                    await this.executeAllActions();
+                }
+            }
+        } catch (err: any) {
+            this.postErrorMessage(err.message || String(err));
+            if (this.agentRun) {
+                this.agentRun.status = 'idle';
+            }
+        } finally {
+            this.updateUIState();
+        }
+    }
+
     private async executeAllActions(): Promise<void> {
         if (!this.agentRun) return;
         while (this.agentRun.actionsQueue.length > 0) {
             await this.executeNextStep();
         }
-        this.postChat({ from: 'system', text: 'All actions executed.' });
-        this.agentRun.running = false;
     }
 
-    // Выполнить следующий шаг из очереди
-    private async executeNextStep(): Promise<void> {
-        if (!this.agentRun) {
-            this.postChat({ from: 'system', text: 'No active agent run.' });
-            return;
-        }
-        const action = this.agentRun.actionsQueue.shift();
-        if (!action) {
-            this.postChat({ from: 'system', text: 'No actions in queue.' });
-            return;
-        }
-
-        this.log(`Executing action: ${JSON.stringify(action)}`);
-        this.postDebug({ type: 'action_execution', action });
-
-        // Обработаем экшн
-        let resultOutput = '';
-        try {
-            switch (action.type) {
-                case 'read_file': {
-                    const path = action.payload?.path;
-                    if (!path) {
-                        resultOutput = 'read_file action missing "path"';
-                    } else {
-                        // используем geminiService.executeFileOperation
-                        const res = await this.geminiService.executeFileOperation('read', path);
-                        resultOutput = res;
-                        // если успешен — отправим содержимое в чат (как ответ модели/операции)
-                        if (res.startsWith('READ_SUCCESS:')) {
-                            const content = res.replace(/^READ_SUCCESS:[^\n]*\n?/, '');
-                            this.postChat({ from: 'system', text: `Read file ${path}:\n${content}` });
-                        } else {
-                            this.postChat({ from: 'system', text: `${res}` });
-                        }
-                    }
-                    break;
-                }
-                case 'write_file':
-                case 'create_file': {
-                    const path = action.payload?.path;
-                    const content = action.payload?.content ?? '';
-                    if (!path) {
-                        resultOutput = `${action.type} missing "path"`;
-                    } else {
-                        const op = action.type === 'create_file' ? 'create' : 'write';
-                        const res = await this.geminiService.executeFileOperation(op as any, path, content);
-                        resultOutput = res;
-                        this.postChat({ from: 'system', text: res });
-                        // обновим дерево файлов
-                        vscode.commands.executeCommand('aiContextAgent.refreshFiles');
-                    }
-                    break;
-                }
-                case 'run_command': {
-                    const cmd = action.payload?.command;
-                    const cwd = action.payload?.cwd;
-                    if (!cmd) {
-                        resultOutput = 'run_command missing "command"';
-                    } else {
-                        const res = await this.geminiService.executeCommand(cmd, cwd);
-                        resultOutput = res;
-                        this.postChat({ from: 'system', text: res });
-                    }
-                    break;
-                }
-                case 'message': {
-                    // просто добавим сообщение в лог/чат
-                    const content = action.payload?.text ?? action.explanation ?? '';
-                    resultOutput = `MESSAGE:${content}`;
-                    this.postChat({ from: 'system', text: content });
-                    break;
-                }
-                case 'noop': {
-                    resultOutput = 'NOOP';
-                    this.postChat({ from: 'system', text: 'No operation.' });
-                    break;
-                }
-                default:
-                    resultOutput = `UNKNOWN_ACTION:${JSON.stringify(action)}`;
-                    this.postChat({ from: 'system', text: resultOutput });
-            }
-        } catch (err: any) {
-            resultOutput = `ERROR executing action: ${err.message || String(err)}`;
-            this.postChat({ from: 'system', text: resultOutput });
-        }
-
-        this.agentRun.completedActions.push(action);
-        this.agentRun.logs.push(`Action executed: ${JSON.stringify(action)} => ${resultOutput}`);
-        this.postDebug({ type: 'action_result', action, result: resultOutput });
-
-        // После выполнения шага — если очередь пуста, можно вызвать модель снова с обновлённым контекстом
-        if (this.agentRun.actionsQueue.length === 0) {
-            // Опционально: спросим модель, что дальше — и добавим новые действия.
-            // Для простоты в этом релизе мы не делаем автоматический follow-up.
-            this.postChat({ from: 'system', text: 'Queue empty. Если нужно, отправьте новый запрос или нажмите Run для автоматического выполнения.' });
-            this.agentRun.running = false;
-        } else {
-            this.postChat({ from: 'system', text: `Actions remaining: ${this.agentRun.actionsQueue.length}.` });
+    private async performAction(action: AgentAction): Promise<string> {
+        switch (action.type) {
+            case 'read_file':
+                return this.geminiService.executeFileOperation('read', action.payload?.path);
+            case 'write_file':
+            case 'create_file':
+                vscode.commands.executeCommand('aiContextAgent.refreshFiles');
+                return this.geminiService.executeFileOperation(action.type === 'create_file' ? 'create' : 'write', action.payload?.path, action.payload?.content);
+            case 'run_command':
+                return this.geminiService.executeCommand(action.payload?.command, action.payload?.cwd);
+            case 'message':
+                this.postModelMessage(action.payload?.text ?? action.explanation ?? '');
+                return `MESSAGE_SENT: User has been notified.`;
+            case 'noop':
+                return 'NOOP: No operation performed. Task is considered complete.';
+            default:
+                const unknownType = (action as any).type;
+                this.postErrorMessage(`Unknown action type received from model: '${unknownType}'`);
+                return `ERROR: Unknown action type '${unknownType}'`;
         }
     }
 
-    // Попытка распарсить JSON-инструкции от модели.
-    // Ожидаем, что модель может возвращать что-то вроде:
-    // ```json
-    // { "actions": [ { "type":"read_file", "payload": { "path":"src/foo.ts" } }, ... ] }
-    // ```
     private parseActionsFromModel(text: string): AgentAction[] {
-        const actions: AgentAction[] = [];
-
-        // Поиск JSON-блоков внутри ответа
-        const jsonBlocks: string[] = [];
-        const fencedRegex = /```(?:json)?\n([\s\S]*?)\n```/g;
-        let m;
-        while ((m = fencedRegex.exec(text)) !== null) {
-            jsonBlocks.push(m[1]);
+        try {
+            // Since we requested "application/json", the text should be a valid JSON string.
+            const parsed = JSON.parse(text);
+            if (Array.isArray(parsed.actions)) {
+                // Filter out any malformed actions just in case
+                return parsed.actions.filter((a: any) => a && typeof a.type === 'string');
+            }
+            this.postErrorMessage(`Parsed JSON does not contain an 'actions' array. Response: ${text}`);
+            return [];
+        } catch (err) {
+            this.postErrorMessage(`Failed to parse model's JSON response: ${(err as Error).message}\nRaw response:\n${text}`);
+            // Fallback to regex for cases where the model still wraps the JSON in text or markdown
+            const fencedRegex = /```(?:json)?\n([\s\S]*?)\n```/g;
+            const match = fencedRegex.exec(text);
+            if (match && match[1]) {
+                return this.parseActionsFromModel(match[1]); // Recurse with the extracted content
+            }
+            return [];
         }
+    }
 
-        // Если нет fenced blocks — попробуем найти просто {...}
-        if (jsonBlocks.length === 0) {
-            const braceRegex = /(\{[\s\S]*\})/;
-            const mm = braceRegex.exec(text);
-            if (mm) jsonBlocks.push(mm[1]);
-        }
+    // --- Методы для отправки сообщений в Webview ---
 
-        for (const jb of jsonBlocks) {
-            try {
-                const parsed = JSON.parse(jb);
-                if (Array.isArray(parsed.actions)) {
-                    for (const a of parsed.actions) {
-                        actions.push(a as AgentAction);
-                    }
-                } else if (Array.isArray(parsed)) {
-                    // если модель вернула массив действий
-                    for (const a of parsed) actions.push(a as AgentAction);
-                } else if (parsed.action) {
-                    actions.push(parsed.action as AgentAction);
-                }
-            } catch (err) {
-                // игнорируем ошибки парсинга — но логируем
-                this.postDebug({ type: 'parse_error', raw: jb, error: (err as Error).message });
+    private postUserMessage(text: string) {
+        this.webview?.postMessage({ command: 'addMessage', message: { from: 'user', text } });
+    }
+    private postModelMessage(text: string) {
+        this.webview?.postMessage({ command: 'addMessage', message: { from: 'model', text, isMarkdown: true } });
+    }
+    private postSystemMessage(text: string, isMarkdown: boolean = false) {
+        this.webview?.postMessage({ command: 'addMessage', message: { from: 'system', text, isMarkdown } });
+    }
+    private postErrorMessage(text: string) {
+        this.webview?.postMessage({ command: 'addMessage', message: { from: 'error', text } });
+    }
+
+    private updateUIState() {
+        if (!this.webview || !this.agentRun) return;
+
+        let nextStepLabel = '';
+        if (this.agentRun.debugMode) {
+            switch (this.agentRun.status) {
+                case 'awaiting_user_approval':
+                    nextStepLabel = 'Send to Model';
+                    break;
+                case 'executing_actions':
+                    nextStepLabel = `Execute: ${this.agentRun.actionsQueue[0]?.type || 'action'}`;
+                    break;
             }
         }
 
-        // Также поддержка простых инструкций: если модель пишет "READ: path", "WRITE: path ::: content"
-        const простые = text.split('\n').map(l => l.trim()).filter(Boolean);
-        for (const line of простые) {
-            const readMatch = /^READ:\s*(.+)$/i.exec(line);
-            const writeMatch = /^WRITE:\s*(.+?)\s*:::\s*([\s\S]+)$/i.exec(line);
-            const cmdMatch = /^CMD:\s*(.+)$/i.exec(line);
-            if (readMatch) {
-                actions.push({ type: 'read_file', payload: { path: readMatch[1].trim() } });
-            } else if (writeMatch) {
-                actions.push({ type: 'write_file', payload: { path: writeMatch[1].trim(), content: writeMatch[2] } });
-            } else if (cmdMatch) {
-                actions.push({ type: 'run_command', payload: { command: cmdMatch[1].trim() } });
+        const isBusy = this.agentRun.status === 'awaiting_model_response';
+        const showNextStep = this.agentRun.debugMode && (this.agentRun.status === 'awaiting_user_approval' || this.agentRun.status === 'executing_actions');
+
+        this.webview.postMessage({
+            command: 'updateState',
+            state: {
+                isBusy,
+                showNextStep,
+                nextStepLabel
             }
-        }
-
-        return actions;
-    }
-
-    // Запрос содержимого файла (webview может просить конкретный файл)
-    private async handleFileRequest(path: string) {
-        const files = await this.fileTreeProvider.getSelectedFilesContent();
-        const found = files.find(f => f.path === path || f.path.replace(/\\/g, '/') === path);
-        if (found) {
-            this.webview?.postMessage({ command: 'fileContent', path, content: found.content });
-        } else {
-            // Пытаемся прочитать напрямую
-            try {
-                const full = vscode.Uri.joinPath(vscode.workspace.workspaceFolders![0].uri, path);
-                const doc = await vscode.workspace.openTextDocument(full);
-                this.webview?.postMessage({ command: 'fileContent', path, content: doc.getText() });
-            } catch (err: any) {
-                this.webview?.postMessage({ command: 'fileContent', path, content: `[Error reading file: ${err.message || String(err)}]` });
-            }
-        }
-    }
-
-    private setMode(mode: 'auto' | 'step') {
-        if (!this.agentRun) return;
-        this.agentRun.mode = mode;
-        this.postChat({ from: 'system', text: `Mode set to ${mode}` });
-    }
-
-    private async toggleDebug(value: boolean) {
-        await vscode.workspace.getConfiguration('aiContextAgent').update('debugMode', value, true);
-        this.postChat({ from: 'system', text: `Debug mode set to ${value}` });
-    }
-
-    private clearHistory() {
-        this.postChat({ from: 'system', text: 'Chat cleared (client-side).' });
-        // send message to UI to clear messages
-        this.webview?.postMessage({ command: 'historyCleared' });
-    }
-
-    // Логирование для UI
-    private log(text: string) {
-        if (!this.agentRun) {
-            // transient logging to webview
-            this.webview?.postMessage({ command: 'log', text });
-        } else {
-            this.agentRun.logs.push(text);
-            this.webview?.postMessage({ command: 'log', text });
-        }
-    }
-
-    private postChat(payload: { from: 'user' | 'model' | 'system'; text: string }) {
-        this.webview?.postMessage({ command: 'chat', message: payload });
-    }
-
-    private postDebug(payload: any) {
-        // отправляем только если debugMode включён в настройках
-        const debugMode = vscode.workspace.getConfiguration('aiContextAgent').get<boolean>('debugMode', true);
-        if (debugMode) {
-            this.webview?.postMessage({ command: 'debug', data: payload });
-        }
-    }
-
-    // HTML для вебвью
-    private getWebviewContent(): string {
-        const nonce = getNonce();
-        // простой стиль, уменьшенный селектор и кнопки справа
-        return `<!DOCTYPE html>
-<html lang="en">
-<head>
-<meta charset="utf-8" />
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline' vscode-resource:; script-src 'nonce-${nonce}';">
-<meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>AI Context Agent</title>
-<style>
-    body { font-family: var(--vscode-font-family); color: var(--vscode-foreground); background: var(--vscode-editor-background); margin: 0; padding: 10px; box-sizing: border-box; }
-    .top { display:flex; gap:8px; align-items:center; margin-bottom:8px; }
-    select#role { width: 160px; padding:6px; border-radius:4px; background:var(--vscode-input-background); color:var(--vscode-input-foreground); border:1px solid var(--vscode-input-border); }
-    .controls { display:flex; gap:8px; align-items:center; margin-left: auto; }
-    .controls button, button { padding:6px 10px; border-radius:4px; border: none; cursor: pointer; background: var(--vscode-button-background); color: var(--vscode-button-foreground); }
-    .chat { border:1px solid var(--vscode-input-border); border-radius:6px; overflow:auto; height: 56vh; padding:10px; background: var(--vscode-editor-background); }
-    .msg { margin-bottom:10px; white-space:pre-wrap; word-break:break-word; padding:6px; border-radius:4px; }
-    .msg.user { background: var(--vscode-button-background); color: var(--vscode-button-foreground); margin-left: 20px; }
-    .msg.model { background: var(--vscode-input-background); border:1px solid var(--vscode-input-border); }
-    .msg.system { background: transparent; color: var(--vscode-descriptionForeground); font-size: 12px; }
-    .debug { background:#1e1e1e; color:#9cff9c; padding:8px; border-radius:4px; overflow:auto; max-height: 200px; }
-    .input { display:flex; gap:8px; margin-top:8px; align-items:flex-end; }
-    textarea { flex:1; min-height:70px; padding:8px; border-radius:6px; border:1px solid var(--vscode-input-border); background:var(--vscode-input-background); color:var(--vscode-input-foreground); resize: vertical; font-family: var(--vscode-editor-font-family); }
-    .small { font-size: 12px; color: var(--vscode-descriptionForeground); }
-</style>
-</head>
-<body>
-    <div class="top">
-        <select id="roleSelect"><option>Loading roles...</option></select>
-        <select id="modelSelect">
-            <option value="gemini-2.0">gemini-2.0</option>
-            <option value="gemini-2.5-pro">gemini-2.5-pro</option>
-        </select>
-        <div style="display:flex; gap:6px;">
-            <button id="runAutoBtn">Run (Auto)</button>
-            <button id="runStepBtn">Run (Step)</button>
-            <button id="nextStepBtn">Next Step</button>
-        </div>
-        <div class="controls">
-            <label class="small">DEBUG <input type="checkbox" id="debugToggle" /></label>
-            <button id="clearBtn">Clear</button>
-        </div>
-    </div>
-
-    <div class="chat" id="chat"></div>
-
-    <div class="input">
-        <textarea id="userInput" placeholder="Enter your message..."></textarea>
-        <div style="display:flex; flex-direction:column; gap:8px;">
-            <button id="sendBtn">Send</button>
-            <button id="attachTreeBtn">Show Project Tree</button>
-        </div>
-    </div>
-
-<script nonce="${nonce}">
-    const vscode = acquireVsCodeApi();
-
-    // Initialize
-    const roleSelect = document.getElementById('roleSelect');
-    const modelSelect = document.getElementById('modelSelect');
-    const chat = document.getElementById('chat');
-    const debugToggle = document.getElementById('debugToggle');
-    const userInput = document.getElementById('userInput');
-
-    window.addEventListener('message', event => {
-        const msg = event.data;
-        switch(msg.command) {
-            case 'promptsReceived':
-                populateRoles(msg.roles || {});
-                if (typeof msg.debugMode === 'boolean') debugToggle.checked = msg.debugMode;
-                break;
-            case 'chat':
-                appendChat(msg.message);
-                break;
-            case 'log':
-                appendSystem(msg.text);
-                break;
-            case 'debug':
-                appendDebug(msg.data);
-                break;
-            case 'historyCleared':
-                chat.innerHTML = '';
-                break;
-            case 'fileContent':
-                appendChat({ from: 'system', text: 'File content for '+msg.path + '\\n' + msg.content });
-                break;
-        }
-    });
-
-    // Request roles on load
-    vscode.postMessage({ command: 'getPrompts' });
-
-    function populateRoles(roles) {
-        roleSelect.innerHTML = '';
-        const keys = Object.keys(roles || {});
-        if (keys.length === 0) {
-            const opt = document.createElement('option'); opt.value=''; opt.textContent='(no roles)'; roleSelect.appendChild(opt);
-            return;
-        }
-        keys.forEach(k => {
-            const opt = document.createElement('option'); opt.value=k; opt.textContent = k;
-            roleSelect.appendChild(opt);
         });
     }
 
-    function appendChat(message) {
-        const div = document.createElement('div');
-        div.className = 'msg ' + (message.from === 'user' ? 'user' : (message.from === 'model' ? 'model' : 'system'));
-        const time = new Date().toLocaleTimeString();
-        div.innerHTML = '<strong>['+time+'] ' + message.from.toUpperCase() + '</strong>\\n' + escapeHtml(message.text);
-        chat.appendChild(div);
-        chat.scrollTop = chat.scrollHeight;
-    }
+    private getWebviewContent(webview: vscode.Webview, extensionUri: vscode.Uri): string {
+        const nonce = getNonce();
+        const toolkitUri = webview.asWebviewUri(vscode.Uri.joinPath(extensionUri, 'node_modules', '@vscode', 'webview-ui-toolkit', 'dist', 'toolkit.js'));
+        const markdownItUri = webview.asWebviewUri(vscode.Uri.joinPath(extensionUri, 'media', 'markdown-it.min.js'));
 
-    function appendSystem(text) {
-        const div = document.createElement('div');
-        div.className = 'msg system';
-        div.innerText = text;
-        chat.appendChild(div);
-        chat.scrollTop = chat.scrollHeight;
-    }
+        return `<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${webview.cspSource} 'unsafe-inline'; script-src 'nonce-${nonce}'; font-src ${webview.cspSource};">
 
-    function appendDebug(obj) {
-        const pre = document.createElement('pre');
-        pre.className = 'debug';
-        pre.textContent = JSON.stringify(obj, null, 2);
-        chat.appendChild(pre);
-        chat.scrollTop = chat.scrollHeight;
-    }
+    <script type="module" nonce="${nonce}" src="${toolkitUri}"></script>
+    <script nonce="${nonce}" src="${markdownItUri}"></script>
 
-    function escapeHtml(s) {
-        if (!s) return '';
-        return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
-    }
-
-    // UI handlers
-    document.getElementById('sendBtn').addEventListener('click', () => {
-        const text = userInput.value.trim();
-        if (!text) return;
-        appendChat({ from: 'user', text });
-        vscode.postMessage({ command: 'sendMessage', text, selectedRole: roleSelect.value, model: modelSelect.value });
-        userInput.value = '';
-    });
-
-    document.getElementById('nextStepBtn').addEventListener('click', () => {
-        vscode.postMessage({ command: 'nextStep' });
-    });
-
-    document.getElementById('runAutoBtn').addEventListener('click', () => {
-        vscode.postMessage({ command: 'setMode', mode: 'auto' });
-        // Optionally start: re-send last input? Here we simply set the mode; user can press Send to start
-    });
-
-    document.getElementById('runStepBtn').addEventListener('click', () => {
-        vscode.postMessage({ command: 'setMode', mode: 'step' });
-    });
-
-    document.getElementById('clearBtn').addEventListener('click', () => {
-        vscode.postMessage({ command: 'clearHistory' });
-    });
-
-    document.getElementById('attachTreeBtn').addEventListener('click', () => {
-        // Запросим у расширения дерево выбранных файлов, которое вернётся как log
-        // Для этого мы отправляем "sendMessage" с пустым текстом и роль debug, либо можем добавить отдельную команду.
-        vscode.postMessage({ command: 'sendMessage', text: '[SHOW_TREE]', selectedRole: roleSelect.value, model: modelSelect.value });
-    });
-
-    debugToggle.addEventListener('change', () => {
-        vscode.postMessage({ command: 'toggleDebug', value: debugToggle.checked });
-    });
-
-    // Allow Enter to send
-    userInput.addEventListener('keydown', (e) => {
-        if (e.key === 'Enter' && !e.shiftKey) {
-            e.preventDefault();
-            document.getElementById('sendBtn').click();
+    <title>AI Context Agent</title>
+    <style>
+        body, html {
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            color: var(--vscode-editor-foreground);
+            background-color: var(--vscode-editor-background);
+            font-family: var(--vscode-font-family);
         }
-    });
-</script>
+        .container {
+            display: flex;
+            flex-direction: column;
+            height: 100vh;
+        }
+        .header {
+            display: flex;
+            gap: 8px;
+            padding: 8px;
+            align-items: center;
+            border-bottom: 1px solid var(--vscode-sideBar-border, var(--vscode-editorGroup-border));
+        }
+        .header vscode-dropdown {
+            min-width: 120px;
+        }
+        .header .controls {
+            margin-left: auto;
+            display: flex;
+            gap: 8px;
+            align-items: center;
+        }
+        .chat-container {
+            flex-grow: 1;
+            overflow-y: auto;
+            padding: 8px;
+        }
+        .message {
+            margin-bottom: 12px;
+            white-space: pre-wrap;
+            word-wrap: break-word;
+        }
+        .message strong {
+            display: block;
+            margin-bottom: 4px;
+            font-size: 0.8em;
+            opacity: 0.8;
+        }
+        .message.user {
+            background-color: var(--vscode-list-activeSelectionBackground);
+            padding: 8px;
+            border-radius: 4px;
+        }
+        .message.model {
+            background-color: var(--vscode-input-background);
+            padding: 8px;
+            border-radius: 4px;
+        }
+        .message.system, .message.error {
+            padding: 4px 8px;
+            font-size: 0.9em;
+            opacity: 0.8;
+            border-left: 3px solid var(--vscode-editorWarning-foreground);
+        }
+        .message.error {
+             border-left-color: var(--vscode-editorError-foreground);
+             color: var(--vscode-editorError-foreground);
+        }
+        .input-area {
+            display: flex;
+            padding: 8px;
+            gap: 8px;
+            border-top: 1px solid var(--vscode-sideBar-border, var(--vscode-editorGroup-border));
+            align-items: flex-start;
+        }
+        vscode-text-area {
+            flex-grow: 1;
+            width: 100%;
+        }
+        .action-buttons {
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+        }
+        .hidden {
+            display: none;
+        }
+        /* Стили для кода внутри markdown */
+        .message pre {
+            background-color: var(--vscode-textBlockQuote-background);
+            border: 1px solid var(--vscode-textBlockQuote-border);
+            padding: 10px;
+            border-radius: 4px;
+            overflow-x: auto;
+        }
+        .message code {
+            font-family: var(--vscode-editor-font-family);
+            font-size: var(--vscode-editor-font-size);
+        }
+        .message p > code {
+            background-color: var(--vscode-textCodeBlock-background);
+            padding: 2px 4px;
+            border-radius: 3px;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div class="header">
+            <vscode-dropdown id="roleSelect"></vscode-dropdown>
+            <vscode-dropdown id="modelSelect">
+                <vscode-option value="gemini-2.5-flash">Gemini 2.5 Flash</vscode-option>
+                <vscode-option value="gemini-2.5-pro">Gemini 2.5 Pro</vscode-option>
+            </vscode-dropdown>
+            <div class="controls">
+                <vscode-checkbox id="debugToggle">DEBUG</vscode-checkbox>
+                <vscode-button id="clearBtn" appearance="secondary">Clear</vscode-button>
+            </div>
+        </div>
+        <div class="chat-container" id="chat"></div>
+        <div class="input-area">
+            <vscode-text-area id="userInput" placeholder="Your request..." rows="3"></vscode-text-area>
+            <div class="action-buttons">
+                <vscode-button id="sendBtn" appearance="primary">Send</vscode-button>
+                <vscode-button id="nextStepBtn" appearance="primary" class="hidden">Next Step</vscode-button>
+            </div>
+        </div>
+    </div>
+
+    <script nonce="${nonce}">
+        // Инициализируем markdown-it
+        const md = window.markdownit({
+            html: false, // Безопасность: не рендерить HTML теги внутри markdown
+            linkify: true, // Автоматически превращать URL в ссылки
+            typographer: true // Включать красивые кавычки и другие типографские замены
+        });
+
+        const vscode = acquireVsCodeApi();
+
+        const chat = document.getElementById('chat');
+        const roleSelect = document.getElementById('roleSelect');
+        const modelSelect = document.getElementById('modelSelect');
+        const debugToggle = document.getElementById('debugToggle');
+        const userInput = document.getElementById('userInput');
+        const sendBtn = document.getElementById('sendBtn');
+        const nextStepBtn = document.getElementById('nextStepBtn');
+        const clearBtn = document.getElementById('clearBtn');
+
+        window.addEventListener('message', event => {
+            const msg = event.data;
+            switch(msg.command) {
+                case 'initialState':
+                    populateRoles(msg.roles);
+                    debugToggle.checked = msg.debugMode;
+                    break;
+                case 'addMessage':
+                    addMessage(msg.message);
+                    break;
+                case 'updateState':
+                    updateUI(msg.state);
+                    break;
+                case 'clear':
+                    chat.innerHTML = '';
+                    break;
+            }
+        });
+
+        function populateRoles(roles) {
+            roleSelect.innerHTML = '';
+            if (!roles || Object.keys(roles).length === 0) {
+                roleSelect.innerHTML = '<vscode-option value="">(no roles)</vscode-option>';
+                return;
+            }
+            for (const key in roles) {
+                const option = document.createElement('vscode-option');
+                option.value = key;
+                option.textContent = key;
+                roleSelect.appendChild(option);
+            }
+        }
+
+        function addMessage(message) {
+            const div = document.createElement('div');
+            div.className = 'message ' + message.from;
+
+            const strong = document.createElement('strong');
+            strong.textContent = message.from.toUpperCase();
+            div.appendChild(strong);
+
+            const contentDiv = document.createElement('div');
+            // Используем markdown-it для рендеринга, если сообщение от модели или системное с флагом isMarkdown
+            if (message.from === 'model' || (message.from === 'system' && message.isMarkdown)) {
+                 contentDiv.innerHTML = md.render(message.text);
+            } else {
+                 contentDiv.textContent = message.text;
+            }
+            div.appendChild(contentDiv);
+
+            chat.appendChild(div);
+            chat.scrollTop = chat.scrollHeight;
+        }
+
+        function updateUI(state) {
+            sendBtn.disabled = state.isBusy;
+            userInput.disabled = state.isBusy;
+
+            if (state.showNextStep) {
+                nextStepBtn.classList.remove('hidden');
+                nextStepBtn.textContent = state.nextStepLabel || 'Next Step';
+            } else {
+                nextStepBtn.classList.add('hidden');
+            }
+        }
+
+        sendBtn.addEventListener('click', () => {
+            const text = userInput.value.trim();
+            if (!text) return;
+            vscode.postMessage({
+                command: 'sendMessage',
+                text: text,
+                selectedRole: roleSelect.value,
+                model: modelSelect.value,
+                debugMode: debugToggle.checked
+            });
+            userInput.value = '';
+        });
+
+        nextStepBtn.addEventListener('click', () => {
+            vscode.postMessage({ command: 'nextStep' });
+        });
+
+        clearBtn.addEventListener('click', () => {
+            vscode.postMessage({ command: 'clearChat' });
+        });
+
+        debugToggle.addEventListener('change', () => {
+            vscode.postMessage({ command: 'updateDebugMode', value: debugToggle.checked });
+        });
+
+        userInput.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter' && !e.shiftKey) {
+                e.preventDefault();
+                sendBtn.click();
+            }
+        });
+
+        // Запрашиваем начальное состояние при загрузке
+        vscode.postMessage({ command: 'getInitialState' });
+    </script>
 </body>
 </html>`;
     }
@@ -590,6 +623,8 @@ export class WebviewProvider implements vscode.WebviewViewProvider {
 function getNonce() {
     let text = '';
     const possible = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
-    for (let i = 0; i < 32; i++) text += possible.charAt(Math.floor(Math.random() * possible.length));
+    for (let i = 0; i < 32; i++) {
+        text += possible.charAt(Math.floor(Math.random() * possible.length));
+    }
     return text;
 }

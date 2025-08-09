@@ -2,7 +2,7 @@
   "name": "ai-context-agent",
   "displayName": "AI Context Agent",
   "description": "AI agent with selective context and custom prompts using Gemini",
-  "version": "0.0.2",
+  "version": "0.0.3",
   "publisher": "ZugDuk",
   "icon": "icon.png",
   "engines": {
@@ -112,16 +112,16 @@
           "type": "object",
           "default": {
             "coder": {
-              "prompt": "Ты опытный разработчик. Помогай писать, исправлять и объяснять код. Отвечай кратко и точно.",
-              "temperature": 0.7
+              "prompt": "You are an expert AI programmer agent. Your goal is to help the user. You MUST respond with a single JSON object: `{\"actions\": [{\"type\": \"action_name\", \"payload\": {...}}]}`. Available actions: `read_file`, `write_file`, `run_command`, `message`, `noop`. Use `message` to talk to the user or explain things. Use `noop` when the task is complete. Use relative paths for files. Analyze the request, plan your steps, and then provide the JSON response.",
+              "temperature": 0.3
             },
             "debug": {
-              "prompt": "Ты технический ассистент. Выполняй детальную отладку, логируй шаги и предлагай действия в формате JSON.",
+              "prompt": "You are a debugging assistant agent. Your goal is to find and fix bugs. You MUST respond with a single JSON object: `{\"actions\": [{\"type\": \"action_name\", \"payload\": {...}}]}`. Available actions: `read_file`, `write_file`, `run_command`, `message`, `noop`. Prioritize reading files and analyzing code to find the root cause. Use `message` to explain your findings. Use `noop` when the task is complete.",
               "temperature": 0.2
             },
             "architect": {
-              "prompt": "Ты архитектор ПО. Предлагай дизайн и высокоуровневые изменения.",
-              "temperature": 0.3
+              "prompt": "You are a software architect agent. Your goal is to design software and suggest high-level changes. You MUST respond with a single JSON object: `{\"actions\": [{\"type\": \"action_name\", \"payload\": {...}}]}`. Available actions: `read_file`, `write_file`, `run_command`, `message`, `noop`. Focus on creating or modifying design documents or scaffolding new modules. Use `message` to explain your design choices. Use `noop` when the task is complete.",
+              "temperature": 0.5
             }
           },
           "description": "Роли для ИИ-агента с системным промптом и температурой (объект: role -> { prompt, temperature }).",
@@ -173,6 +173,16 @@
           ],
           "description": "Additional user-defined patterns to exclude files and folders from the context (uses .gitignore syntax).",
           "order": 5
+        },
+        "aiContextAgent.fileTreeScope": {
+          "type": "string",
+          "enum": [
+            "selected",
+            "full"
+          ],
+          "default": "selected",
+          "description": "Determines which file structure to send to the model: only the selected files ('selected'), or the entire workspace ('full'), respecting .gitignore and exclude patterns.",
+          "order": 6
         }
       }
     }
@@ -190,8 +200,8 @@
     "typescript": "^5.0.0"
   },
   "dependencies": {
+    "@vscode/webview-ui-toolkit": "^1.4.0",
     "axios": "^1.6.0",
-    "ignore": "^7.0.5",
-    "node-fetch": "^3.3.2"
+    "ignore": "^7.0.5"
   }
 }

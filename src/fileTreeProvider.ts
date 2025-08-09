@@ -113,7 +113,9 @@ export class FileTreeProvider implements vscode.TreeDataProvider<FileItem> {
 
     private async populateFilesAndSelectByDefault(): Promise<void> {
         this.allFiles = await this.findAllFiles(this.workspaceRoot, this.getIgnoreRules());
-        this.selectedFiles = new Set(this.allFiles);
+        // По умолчанию больше не выбираем все файлы, чтобы не перегружать контекст
+        //this.selectedFiles.clear();
+        this.selectedFiles = new Set(this.allFiles); //все таки выбираем
         this._onDidChangeTreeData.fire();
     }
 
@@ -158,15 +160,11 @@ export class FileTreeProvider implements vscode.TreeDataProvider<FileItem> {
         this._onDidChangeTreeData.fire();
     }
 
-    public generateFileTreeString(): string {
-        if (this.selectedFiles.size === 0) {
-            return "No files selected for context.\n";
-        }
-
+    private buildTreeFromPaths(filePaths: string[]): string {
         const root: TreeNode = { name: path.basename(this.workspaceRoot), children: new Map(), isFile: false };
-        const selectedRelativePaths = Array.from(this.selectedFiles).map(f => path.relative(this.workspaceRoot, f));
+        const relativePaths = filePaths.map(f => path.relative(this.workspaceRoot, f));
 
-        for (const filePath of selectedRelativePaths) {
+        for (const filePath of relativePaths) {
             const parts = filePath.split(path.sep);
             let currentNode: TreeNode = root;
             for (let i = 0; i < parts.length; i++) {
@@ -181,13 +179,18 @@ export class FileTreeProvider implements vscode.TreeDataProvider<FileItem> {
 
         function buildTree(node: TreeNode, prefix = ''): string {
             let result = '';
-            const children = Array.from(node.children.values()).sort((a, b) => a.name.localeCompare(b.name));
+            const children = Array.from(node.children.values()).sort((a, b) => {
+                if (a.isFile !== b.isFile) {
+                    return a.isFile ? 1 : -1; // directories first
+                }
+                return a.name.localeCompare(b.name);
+            });
             children.forEach((child, index) => {
                 const isLast = index === children.length - 1;
                 const connector = isLast ? '└── ' : '├── ';
                 const newPrefix = prefix + (isLast ? '    ' : '│   ');
                 result += `${prefix}${connector}${child.name}\n`;
-                if (!child.isFile) {
+                if (child.children.size > 0) {
                     result += buildTree(child, newPrefix);
                 }
             });
@@ -197,9 +200,23 @@ export class FileTreeProvider implements vscode.TreeDataProvider<FileItem> {
         return `${root.name}/\n` + buildTree(root);
     }
 
+    public generateSelectedFileTreeString(): string {
+        if (this.selectedFiles.size === 0) {
+            return "No files selected for context.\n";
+        }
+        return this.buildTreeFromPaths(Array.from(this.selectedFiles));
+    }
+
+    public generateFullFileTreeString(): string {
+        if (this.allFiles.length === 0) {
+            return "No files found in project.\n";
+        }
+        return this.buildTreeFromPaths(this.allFiles);
+    }
+
     async getSelectedFilesContent(): Promise<{ path: string; content: string }[]> {
         const config = vscode.workspace.getConfiguration('aiContextAgent');
-        const maxFileSize = config.get<number>('maxFileSize', 50000);
+        const maxFileSize = config.get<number>('maxFileSize', 5000000); // в байтах
         const result: { path: string; content: string }[] = [];
 
         const sortedFiles = Array.from(this.selectedFiles).sort();
