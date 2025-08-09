@@ -43,7 +43,8 @@ export function activate(context: vscode.ExtensionContext) {
 
     // Register commands
     const openPanelCommand = vscode.commands.registerCommand('aiContextAgent.openPanel', () => {
-        webviewProvider.show();
+        //webviewProvider.show();
+        vscode.commands.executeCommand('aiContextAgent.panel.focus');
     });
 
     const refreshFilesCommand = vscode.commands.registerCommand('aiContextAgent.refreshFiles', () => {

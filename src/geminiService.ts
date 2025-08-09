@@ -1,3 +1,4 @@
+// src/geminiService.ts
 import * as vscode from 'vscode';
 import axios from 'axios';
 
@@ -6,14 +7,22 @@ export interface ChatMessage {
     parts: { text: string }[];
 }
 
+export interface GeminiResult {
+    text: string;
+    debug?: {
+        requestPayload?: any;
+        response?: any;
+    };
+}
+
 export class GeminiService {
     private apiKey: string = '';
-    private readonly apiUrl = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash-exp:generateContent';
+    private readonly baseUrl = 'https://generativelanguage.googleapis.com/v1beta/models';
 
     constructor() {
         this.updateApiKey();
-        
-        // Listen for configuration changes
+
+        // Listen for configuration changes for API key
         vscode.workspace.onDidChangeConfiguration((e) => {
             if (e.affectsConfiguration('aiContextAgent.geminiApiKey')) {
                 this.updateApiKey();
@@ -23,39 +32,48 @@ export class GeminiService {
 
     private updateApiKey(): void {
         const config = vscode.workspace.getConfiguration('aiContextAgent');
-        this.apiKey = config.get<string>('geminiApiKey', '');
+        this.apiKey = config.get<string>('geminiApiKey', '') || '';
     }
 
-    async generateResponse(
-        prompt: string,
-        systemPrompt?: string,
+    /**
+     * Генерация ответа от модели. modelName — например "gemini-2.0" или ваша модель.
+     * rolePrompt — системный промпт (role.prompt), temperature — из роли.
+     * fileContents — опционально: массив { path, content } для включения в контекст.
+     * history — опционально: предыдущие сообщения (ChatMessage[])
+     */
+    public async generateResponse(
+        modelName: string,
+        userMessage: string,
+        rolePrompt: string | undefined,
+        temperature: number | undefined,
         fileContents?: { path: string; content: string }[],
         history?: ChatMessage[]
-    ): Promise<string> {
+    ): Promise<GeminiResult> {
         if (!this.apiKey) {
-            throw new Error('Gemini API key not configured. Please set it in settings.');
+            throw new Error('Gemini API key not configured (aiContextAgent.geminiApiKey).');
         }
 
         try {
-            // Build context
+            // Формируем большой контекст — системный промпт + файлы + пользовательское сообщение
             let contextText = '';
-            
-            if (systemPrompt) {
-                contextText += `System: ${systemPrompt}\n\n`;
+
+            if (rolePrompt) {
+                contextText += `System: ${rolePrompt}\n\n`;
             }
 
             if (fileContents && fileContents.length > 0) {
-                contextText += 'Project Files:\n';
-                for (const file of fileContents) {
-                    contextText += `\n--- ${file.path} ---\n${file.content}\n`;
+                contextText += 'ProjectFiles:\n';
+                for (const f of fileContents) {
+                    const normalizedPath = f.path.replace(/\\/g, '/');
+                    contextText += `\n--- ${normalizedPath} ---\n${f.content}\n`;
                 }
                 contextText += '\n';
             }
 
-            contextText += `User Request: ${prompt}`;
+            contextText += `User: ${userMessage}`;
 
-            // Prepare request payload
-            const payload = {
+            // Сборка payload под Gemini API
+            const payload: any = {
                 contents: [
                     {
                         role: 'user',
@@ -63,36 +81,60 @@ export class GeminiService {
                     }
                 ],
                 generationConfig: {
-                    temperature: 0.7,
+                    temperature: typeof temperature === 'number' ? temperature : 0.7,
                     topK: 40,
                     topP: 0.95,
-                    maxOutputTokens: 8192,
+                    maxOutputTokens: 4096
                 }
             };
 
-            // Add history if provided
+            // Если передана история — конкатенируем (простая стратегия)
             if (history && history.length > 0) {
-                payload.contents = [...history, payload.contents[0]];
+                payload.contents = [...history.map(h => ({ role: h.role, parts: h.parts })), payload.contents[0]];
             }
 
-            const response = await axios.post(`${this.apiUrl}?key=${this.apiKey}`, payload, {
-                headers: {
-                    'Content-Type': 'application/json',
-                },
+            const url = `${this.baseUrl}/${modelName}:generateContent?key=${this.apiKey}`;
+
+            const response = await axios.post(url, payload, {
+                headers: { 'Content-Type': 'application/json' },
                 timeout: 60000
             });
 
-            if (response.data.candidates && response.data.candidates.length > 0) {
+            // Попытка извлечь текст ответа
+            let text = '';
+            if (response.data?.candidates && response.data.candidates.length > 0) {
                 const candidate = response.data.candidates[0];
-                if (candidate.content && candidate.content.parts && candidate.content.parts.length > 0) {
-                    return candidate.content.parts[0].text;
+                if (candidate?.content?.parts && candidate.content.parts.length > 0) {
+                    text = candidate.content.parts.map((p: any) => p.text).join('\n');
+                } else if (typeof candidate === 'string') {
+                    text = candidate;
+                } else {
+                    text = JSON.stringify(candidate).slice(0, 1000);
                 }
+            } else if (response.data?.output?.[0]?.content?.[0]?.text) {
+                // на случай другого формата ответа
+                text = response.data.output[0].content[0].text;
+            } else {
+                text = JSON.stringify(response.data).slice(0, 1000);
             }
 
-            throw new Error('No response generated from Gemini API');
+            // Возвращаем текст и debug-информацию
+            const debugConfig = vscode.workspace.getConfiguration('aiContextAgent').get<boolean>('debugMode', true);
+
+            if (debugConfig) {
+                return {
+                    text,
+                    debug: {
+                        requestPayload: payload,
+                        response: response.data
+                    }
+                };
+            }
+
+            return { text };
         } catch (error: any) {
             if (error.response) {
-                throw new Error(`Gemini API error: ${error.response.status} - ${error.response.data?.error?.message || 'Unknown error'}`);
+                throw new Error(`Gemini API error: ${error.response.status} - ${error.response.data?.error?.message || JSON.stringify(error.response.data)}`);
             } else if (error.request) {
                 throw new Error('Network error: Unable to reach Gemini API');
             } else {
@@ -101,70 +143,58 @@ export class GeminiService {
         }
     }
 
-    async executeFileOperation(operation: 'read' | 'write' | 'create', filePath: string, content?: string): Promise<string> {
+    // Реюз существующих утилит для операций с файлами/командами
+    public async executeFileOperation(operation: 'read' | 'write' | 'create', filePath: string, content?: string): Promise<string> {
         try {
             const fs = require('fs').promises;
             const path = require('path');
-            
-            // Resolve absolute path
+
             const workspaceRoot = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
             if (!workspaceRoot) {
                 throw new Error('No workspace folder open');
             }
-            
+
             const absolutePath = path.isAbsolute(filePath) ? filePath : path.join(workspaceRoot, filePath);
-            
+
             switch (operation) {
                 case 'read':
                     const readContent = await fs.readFile(absolutePath, 'utf-8');
-                    return `File content read successfully from ${filePath}:\n${readContent}`;
-                    
+                    return `READ_SUCCESS:${filePath}\n${readContent}`;
                 case 'write':
                 case 'create':
-                    if (!content) {
+                    if (typeof content !== 'string') {
                         throw new Error('Content is required for write/create operations');
                     }
-                    
-                    // Ensure directory exists
-                    const dir = path.dirname(absolutePath);
-                    await fs.mkdir(dir, { recursive: true });
-                    
+                    await fs.mkdir(path.dirname(absolutePath), { recursive: true });
                     await fs.writeFile(absolutePath, content, 'utf-8');
-                    
-                    // Refresh VS Code to show the new/updated file
-                    if (operation === 'create') {
-                        vscode.workspace.openTextDocument(vscode.Uri.file(absolutePath));
-                    }
-                    
-                    return `File ${operation === 'create' ? 'created' : 'updated'} successfully: ${filePath}`;
-                    
+                    return `${operation === 'create' ? 'CREATE_SUCCESS' : 'WRITE_SUCCESS'}:${filePath}`;
                 default:
                     throw new Error(`Unknown operation: ${operation}`);
             }
         } catch (error: any) {
-            return `Error performing ${operation} operation on ${filePath}: ${error.message}`;
+            return `ERROR:${error.message}`;
         }
     }
 
-    async executeCommand(command: string, cwd?: string): Promise<string> {
+    public async executeCommand(command: string, cwd?: string): Promise<string> {
         try {
             const { exec } = require('child_process');
             const path = require('path');
-            
+
             const workspaceRoot = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
             const executionDir = cwd ? path.resolve(workspaceRoot || process.cwd(), cwd) : (workspaceRoot || process.cwd());
-            
-            return new Promise((resolve, reject) => {
-                exec(command, { cwd: executionDir, timeout: 30000 }, (error: any, stdout: string, stderr: string) => {
+
+            return new Promise((resolve) => {
+                exec(command, { cwd: executionDir, timeout: 60000 }, (error: any, stdout: string, stderr: string) => {
                     if (error) {
-                        resolve(`Command failed: ${command}\nError: ${error.message}\nStderr: ${stderr}`);
+                        resolve(`COMMAND_FAILED:${command}\nError: ${error.message}\nStderr: ${stderr}`);
                     } else {
-                        resolve(`Command executed successfully: ${command}\nOutput:\n${stdout}${stderr ? `\nStderr: ${stderr}` : ''}`);
+                        resolve(`COMMAND_OK:${command}\nOutput:\n${stdout}${stderr ? `\nStderr: ${stderr}` : ''}`);
                     }
                 });
             });
         } catch (error: any) {
-            return `Error executing command "${command}": ${error.message}`;
+            return `ERROR:${error.message}`;
         }
     }
 }
