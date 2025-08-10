@@ -2,7 +2,7 @@
 import * as vscode from 'vscode';
 import { FileTreeProvider } from './fileTreeProvider';
 import { GeminiService, ChatMessage } from './geminiService';
-import * as path from 'path'; // Добавьте этот импорт, если его нет
+import * as path from 'path'; 
 
 type AgentStatus = 'idle' | 'awaiting_model_response' | 'awaiting_user_approval' | 'executing_actions';
 
