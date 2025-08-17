@@ -2,7 +2,7 @@
   "name": "ai-context-agent",
   "displayName": "AI Context Agent",
   "description": "AI agent with selective context and custom prompts using Gemini",
-  "version": "0.0.3",
+  "version": "0.0.4",
   "publisher": "ZugDuk",
   "icon": "icon.png",
   "engines": {
@@ -102,25 +102,35 @@
     "configuration": {
       "title": "AI Context Agent",
       "properties": {
+        "aiContextAgent.authMethod": {
+          "type": "string",
+          "enum": [
+            "apiKey",
+            "geminiCli"
+          ],
+          "default": "apiKey",
+          "description": "Способ аутентификации. 'apiKey' - через ключ Gemini API. 'geminiCli' - через учетные данные, полученные от `gemini auth login` (требует установленного Gemini CLI).",
+          "order": 0
+        },
         "aiContextAgent.geminiApiKey": {
           "type": "string",
           "default": "",
-          "description": "Gemini API Key",
+          "description": "Gemini API Key (используется только если выбран метод аутентификации 'apiKey')",
           "order": 1
         },
         "aiContextAgent.roles": {
           "type": "object",
           "default": {
             "coder": {
-              "prompt": "You are an expert AI programmer agent. Your goal is to help the user. You MUST respond with a single JSON object: `{\"actions\": [{\"type\": \"action_name\", \"payload\": {...}}]}`. Available actions: `read_file`, `write_file`, `run_command`, `message`, `noop`. Use `message` to talk to the user or explain things. Use `noop` when the task is complete. Use relative paths for files. Analyze the request, plan your steps, and then provide the JSON response.",
+              "prompt": "You are an expert AI programmer agent. Your goal is to help the user. You MUST respond with a single JSON object: `{\"actions\": [{\"type\": \"action_name\", \"payload\": {...}}]}`. Available actions: `read_file`, `write_file`, `run_command`, `message`, `noop`. Use `message` to talk to the user or explain things. Use `noop` when the task is complete. Use relative paths for files. Analyze the request, plan your steps, and then provide the JSON response.\n\n{file_tree}\n\n{file_contents}\n\n{user_request}",
               "temperature": 0.3
             },
             "debug": {
-              "prompt": "You are a debugging assistant agent. Your goal is to find and fix bugs. You MUST respond with a single JSON object: `{\"actions\": [{\"type\": \"action_name\", \"payload\": {...}}]}`. Available actions: `read_file`, `write_file`, `run_command`, `message`, `noop`. Prioritize reading files and analyzing code to find the root cause. Use `message` to explain your findings. Use `noop` when the task is complete.",
+              "prompt": "You are a debugging assistant agent. Your goal is to find and fix bugs. You MUST respond with a single JSON object: `{\"actions\": [{\"type\": \"action_name\", \"payload\": {...}}]}`. Available actions: `read_file`, `write_file`, `run_command`, `message`, `noop`. Prioritize reading files and analyzing code to find the root cause. Use `message` to explain your findings. Use `noop` when the task is complete.\n\n{file_tree}\n\n{file_contents}\n\n{user_request}",
               "temperature": 0.2
             },
             "architect": {
-              "prompt": "You are a software architect agent. Your goal is to design software and suggest high-level changes. You MUST respond with a single JSON object: `{\"actions\": [{\"type\": \"action_name\", \"payload\": {...}}]}`. Available actions: `read_file`, `write_file`, `run_command`, `message`, `noop`. Focus on creating or modifying design documents or scaffolding new modules. Use `message` to explain your design choices. Use `noop` when the task is complete.",
+              "prompt": "You are a software architect agent. Your goal is to design software and suggest high-level changes. You MUST respond with a single JSON object: `{\"actions\": [{\"type\": \"action_name\", \"payload\": {...}}]}`. Available actions: `read_file`, `write_file`, `run_command`, `message`, `noop`. Focus on creating or modifying design documents or scaffolding new modules. Use `message` to explain your design choices. Use `noop` when the task is complete.\n\n{file_tree}\n\n{file_contents}\n\n{user_request}",
               "temperature": 0.5
             }
           },
@@ -202,6 +212,7 @@
   "dependencies": {
     "@vscode/webview-ui-toolkit": "^1.4.0",
     "axios": "^1.6.0",
+    "google-auth-library": "^10.2.1",
     "ignore": "^7.0.5"
   }
 }

@@ -1,9 +1,12 @@
 // src/extension.ts
-
 import * as vscode from 'vscode';
-import { FileTreeProvider, FileItem } from './fileTreeProvider';
-import { GeminiService } from './geminiService';
+import { FileTreeProvider } from './fileTreeProvider';
+import { GeminiService, IGeminiService } from './geminiService';
+import { GeminiCliService } from './geminiCliService';
 import { WebviewProvider } from './webviewProvider';
+import { ActionExecutor } from './actionExecutor';
+import { PromptBuilderService } from './promptBuilderService';
+import { AgentOrchestrator } from './agentOrchestrator';
 
 export function activate(context: vscode.ExtensionContext) {
     const workspaceFolders = vscode.workspace.workspaceFolders;
@@ -13,25 +16,71 @@ export function activate(context: vscode.ExtensionContext) {
     }
     const workspaceRoot = workspaceFolders[0].uri.fsPath;
 
+    // --- Инициализация сервисов ---
     const fileTreeProvider = new FileTreeProvider(workspaceRoot);
-    const geminiService = new GeminiService();
-    const webviewProvider = new WebviewProvider(context, fileTreeProvider, geminiService);
+    const promptBuilder = new PromptBuilderService();
+    let geminiService: IGeminiService = new GeminiService(); // Начальный сервис API
 
-    // Register tree view
+    // Создаем WebviewProvider. Теперь он зависит только от контекста.
+    const webviewProvider = new WebviewProvider(context);
+    
+    // ActionExecutor зависит от WebviewProvider для отправки сообщений в UI.
+    const actionExecutor = new ActionExecutor(webviewProvider);
+
+    // Создаем главный оркестратор со всеми зависимостями.
+    const orchestrator = new AgentOrchestrator(
+        promptBuilder,
+        geminiService,
+        fileTreeProvider,
+        actionExecutor,
+        webviewProvider
+    );
+
+    // Передаем оркестратор в webview, чтобы webview мог делегировать ему команды.
+    webviewProvider.setOrchestrator(orchestrator);
+
+    // --- Логика обновления сервиса API ---
+    const updateGeminiService = () => {
+        const config = vscode.workspace.getConfiguration('aiContextAgent');
+        const authMethod = config.get<string>('authMethod');
+
+        if (authMethod === 'geminiCli') {
+            try {
+                geminiService = new GeminiCliService();
+                console.log('AI Context Agent: Using Gemini CLI authentication.');
+            } catch (e: any) {
+                vscode.window.showErrorMessage(`Failed to initialize Gemini CLI service: ${e.message}. Falling back to API Key.`);
+                geminiService = new GeminiService();
+            }
+        } else {
+            geminiService = new GeminiService();
+            console.log('AI Context Agent: Using API Key authentication.');
+        }
+        // Обновляем сервис в оркестраторе
+        orchestrator.updateGeminiService(geminiService);
+    };
+
+    updateGeminiService();
+
+    // Слушаем изменения конфигурации
+    context.subscriptions.push(vscode.workspace.onDidChangeConfiguration(e => {
+        if (e.affectsConfiguration('aiContextAgent.authMethod')) {
+            updateGeminiService();
+            vscode.window.showInformationMessage('AI Context Agent: Authentication method updated.');
+        }
+    }));
+
+    // --- Регистрация команд и представлений ---
     const treeView = vscode.window.createTreeView('aiContextAgent.fileExplorer', {
         treeDataProvider: fileTreeProvider,
-        canSelectMany: false, // Мы управляем выбором через чекбоксы
+        canSelectMany: false,
         showCollapseAll: true
     });
     
-    // Команда для клика по элементу дерева (включает/выключает чекбокс)
-    context.subscriptions.push(vscode.commands.registerCommand('aiContextAgent.toggleFile', (item: FileItem) => {
+    context.subscriptions.push(vscode.commands.registerCommand('aiContextAgent.toggleFile', (item: any) => {
         fileTreeProvider.toggleFileSelection(item);
     }));
     
-    // Привязываем команду к клику на элементе, если это файл
-    treeView.onDidCollapseElement(e => { /* ... */ });
-    treeView.onDidExpandElement(e => { /* ... */ });
     treeView.onDidChangeSelection(e => {
         if (e.selection && e.selection.length > 0) {
             const item = e.selection[0];
@@ -41,9 +90,7 @@ export function activate(context: vscode.ExtensionContext) {
         }
     });
 
-    // Register commands
     const openPanelCommand = vscode.commands.registerCommand('aiContextAgent.openPanel', () => {
-        //webviewProvider.show();
         vscode.commands.executeCommand('aiContextAgent.panel.focus');
     });
 
@@ -51,7 +98,6 @@ export function activate(context: vscode.ExtensionContext) {
         fileTreeProvider.refresh();
     });
 
-    // ADD: Register new commands
     const selectAllCommand = vscode.commands.registerCommand('aiContextAgent.selectAllFiles', () => {
         fileTreeProvider.selectAll();
     });
@@ -60,21 +106,18 @@ export function activate(context: vscode.ExtensionContext) {
         fileTreeProvider.deselectAll();
     });
 
-    // Register webview provider and commands
     context.subscriptions.push(
         vscode.window.registerWebviewViewProvider('aiContextAgent.panel', webviewProvider),
         openPanelCommand,
         refreshFilesCommand,
-        selectAllCommand,    // ADD
-        deselectAllCommand,  // ADD
+        selectAllCommand,
+        deselectAllCommand,
         treeView
     );
 
-    // Auto-refresh files when workspace changes
     const watcher = vscode.workspace.createFileSystemWatcher('**/*');
     watcher.onDidCreate(() => fileTreeProvider.refresh());
     watcher.onDidDelete(() => fileTreeProvider.refresh());
-    // Также обновляем при изменении .gitignore
     const gitignoreWatcher = vscode.workspace.createFileSystemWatcher('**/.gitignore');
     gitignoreWatcher.onDidChange(() => fileTreeProvider.refresh());
 
