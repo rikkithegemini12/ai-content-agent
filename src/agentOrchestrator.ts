@@ -1,22 +1,17 @@
 // src/agentOrchestrator.ts
 import * as vscode from 'vscode';
-import { IOrchestrator, IPromptBuilder, IActionExecutor, PromptContext, AgentAction } from './interfaces';
+import { IPromptBuilder, IActionExecutor, PromptContext, AgentAction, RoleConfig, PresetConfig } from './interfaces';
 import { IGeminiService, ChatMessage } from './geminiService';
 import { FileTreeProvider } from './fileTreeProvider';
 import { WebviewProvider } from './webviewProvider';
 import { availableTools } from './tools';
 
-
-
 interface AgentSession {
     messages: ChatMessage[];
-    modelName: string;
-    temperature: number;
+    preset: PresetConfig; // Храним весь пресет
     debugMode: boolean;
     turn: number;
-    // Добавляем поле для хранения pending tool call, когда агент на паузе
     pendingToolCall: any | null;
-    // ДОБАВЛЕНО: Отслеживаем текущую директорию в сессии
     currentDirectory: string;
 }
 
@@ -36,14 +31,23 @@ export class AgentOrchestrator {
         this.geminiService = newService;
     }
 
-    public async startSession(userRequest: string, roleKey: string, modelName: string, debugMode: boolean): Promise<void> {
+    public async startSession(userRequest: string, roleKey: string, presetKey: string, debugMode: boolean): Promise<void> {
         this.webviewProvider.postUserMessage(userRequest);
         this.webviewProvider.updateUIState({ isBusy: true, showContinueButton: false });
 
         try {
             const config = vscode.workspace.getConfiguration('aiContextAgent');
-            const roles = config.get<Record<string, { prompt: string; temperature: number }>>('roles', {});
-            const roleConfig = roles[roleKey] || { prompt: 'You are a helpful assistant.', temperature: 0.7 };
+            const roles = config.get<Record<string, RoleConfig>>('roles', {});
+            
+            const roleConfig = roles[roleKey];
+            if (!roleConfig) {
+                throw new Error(`Role '${roleKey}' not found in configuration.`);
+            }
+
+            const presetConfig = roleConfig.presets[presetKey];
+            if (!presetConfig) {
+                throw new Error(`Preset '${presetKey}' not found for role '${roleKey}'.`);
+            }
             
             const fileTreeScope = config.get<string>('fileTreeScope', 'selected');
             const fileTreeString = fileTreeScope === 'full'
@@ -52,24 +56,21 @@ export class AgentOrchestrator {
                 
             const fileContents = await this.fileTreeProvider.getSelectedFilesContent();
 
-            // ИЗМЕНЕНО: Добавляем currentDirectory в контекст
             const promptContext: PromptContext = {
                 userRequest,
-                rolePromptTemplate: roleConfig.prompt,
+                rolePromptTemplate: presetConfig.prompt,
                 fileTreeString,
                 fileContents,                
                 history: [],
-                currentDirectory: '.' // Начинаем с корневой директории проекта
+                currentDirectory: '.'
             };
             
-            this.webviewProvider.postSystemMessage(`Building initial prompt for role: ${roleKey}...`);
+            this.webviewProvider.postSystemMessage(`Building initial prompt for role: ${roleKey} (Preset: ${presetKey})...`);
             const initialMessages = this.promptBuilder.build(promptContext);
 
-            // ИЗМЕНЕНО: Инициализируем сессию с currentDirectory
             this.currentSession = {
                 messages: initialMessages,
-                modelName,
-                temperature: roleConfig.temperature,
+                preset: presetConfig,
                 debugMode,
                 turn: 0,
                 pendingToolCall: null,
@@ -83,7 +84,6 @@ export class AgentOrchestrator {
         }
     }
 
-    // Метод для продолжения сессии (вызывается из UI)
     public async continueSession(): Promise<void> {
         if (!this.currentSession) {
             this.webviewProvider.postErrorMessage("No active session to continue.");
@@ -91,18 +91,33 @@ export class AgentOrchestrator {
         }
         this.webviewProvider.updateUIState({ isBusy: true, showContinueButton: false });
 
-        // Если есть ожидающий вызов инструмента, выполняем его
         if (this.currentSession.pendingToolCall) {
             const toolCall = this.currentSession.pendingToolCall;
             this.currentSession.pendingToolCall = null;
             await this.executeTool(toolCall);
         } else {
-            // Иначе, просто запускаем следующий шаг цикла
             await this.runNextStep();
         }
     }
 
-    // Выполняет один шаг цикла ReAct
+    private getAvailableToolsForSession(): any {
+        if (!this.currentSession || !this.currentSession.preset.tools) {
+            // Если инструменты не заданы в пресете, возвращаем все доступные
+            return availableTools;
+        }
+
+        const sessionTools = this.currentSession.preset.tools;
+        const filteredDeclarations = availableTools.functionDeclarations.filter(tool => 
+            sessionTools.includes(tool.name)
+        );
+
+        if (filteredDeclarations.length === 0) {
+            return undefined; // Gemini требует undefined, если нет инструментов
+        }
+
+        return { functionDeclarations: filteredDeclarations };
+    }
+
     private async runNextStep(): Promise<void> {
         if (!this.currentSession) return;
 
@@ -117,24 +132,23 @@ export class AgentOrchestrator {
         this.webviewProvider.postSystemMessage(`Agent Turn ${this.currentSession.turn}...`);
 
         try {
+            const toolsForCall = this.getAvailableToolsForSession();
+
             const response = await this.geminiService.generateResponse(
-                this.currentSession.modelName,
+                this.currentSession.preset.model,
                 this.currentSession.messages,
-                this.currentSession.temperature,
-                availableTools
+                this.currentSession.preset.temperature,
+                this.currentSession.preset.maxOutputTokens,
+                toolsForCall
             );
 
             const textResponse = response.text;
             const functionCall = response.functionCall;
             
-
-            // 1. Сначала отображаем ЛЮБОЙ текст, который вернула модель.
-            // Это могут быть ее "мысли" или объяснение перед вызовом инструмента.
             if (textResponse) {
                 this.webviewProvider.postModelMessage(textResponse);
             }
 
-            // 2. Затем, если есть вызов инструмента, обрабатываем его.
             if (functionCall) {
                 this.webviewProvider.postSystemMessage(`Model requests to call tool: \`${functionCall.name}\`\n\`\`\`json\n${JSON.stringify(functionCall.args, null, 2)}\n\`\`\``, true);
                 
@@ -144,18 +158,16 @@ export class AgentOrchestrator {
                     this.currentSession.pendingToolCall = functionCall;
                     this.webviewProvider.postSystemMessage("**PAUSED**: Press 'Continue' to execute the action.", true);
                     this.webviewProvider.updateUIState({ isBusy: false, showContinueButton: true });
-                    return; // Выходим, ждем команды 'continue'
+                    return;
                 }
 
                 await this.executeTool(functionCall);
 
             } else if (textResponse) {
-                // 3. Если вызова инструмента НЕ БЫЛО, но текст был, значит это финальный ответ.
                 this.webviewProvider.postSystemMessage('Task complete (model provided a final answer).');
                 this.endSession();
             
             } else {
-                // 4. Если не было ни текста, ни вызова инструмента - это ошибка.
                 this.webviewProvider.postErrorMessage('Model returned an empty or invalid response. Stopping.');
                 this.endSession();
             }
@@ -164,7 +176,6 @@ export class AgentOrchestrator {
         }
     }
 
-    // Выполнение инструмента
     private async executeTool(functionCall: any): Promise<void> {
         if (!this.currentSession) return;
 
@@ -179,13 +190,11 @@ export class AgentOrchestrator {
         
         this.webviewProvider.postSystemMessage(`Tool result:\n\`\`\`\n${result}\n\`\`\``, true);
 
-        // Добавляем результат выполнения инструмента в историю
         this.currentSession.messages.push({
             role: 'function',
             parts: [{ functionResponse: { name: functionCall.name, response: { content: result } } }]
         });
 
-        // После выполнения инструмента, автоматически запускаем следующий шаг
         await this.runNextStep();
     }
 

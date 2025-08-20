@@ -11,6 +11,25 @@ export type AgentAction = {
 };
 
 /**
+ * Конфигурация для одного пресета настроек модели.
+ */
+export interface PresetConfig {
+    prompt: string;
+    model: string;
+    temperature?: number;
+    maxOutputTokens?: number;
+    tools?: string[];
+}
+
+/**
+ * Конфигурация для одной роли, содержащей несколько пресетов.
+ */
+export interface RoleConfig {
+    description: string;
+    presets: Record<string, PresetConfig>;
+}
+
+/**
  * Определяет контекст, который будет передан для сборки промпта.
  */
 export interface PromptContext {
@@ -40,10 +59,11 @@ export interface IActionExecutor {
  * Главный оркестратор, управляющий всем жизненным циклом запроса.
  */
 export interface IOrchestrator {
-    run(
+    startSession(
         userRequest: string, 
         roleKey: string, 
-        modelName: string, 
+        presetKey: string, 
         debugMode: boolean
     ): Promise<void>;
+    continueSession(): Promise<void>;
 }

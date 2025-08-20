@@ -16,13 +16,14 @@ export interface GeminiResult {
     };
 }
 
-// Интерфейс теперь описывает поддержку инструментов
+// Интерфейс теперь описывает поддержку инструментов и maxOutputTokens
 export interface IGeminiService {
     generateResponse(
         modelName: string,
         messages: ChatMessage[],
         temperature: number | undefined,
-        tools?: any // Добавляем опциональный параметр для инструментов
+        maxOutputTokens: number | undefined,
+        tools?: any
     ): Promise<GeminiResult>;
 }
 
@@ -49,6 +50,7 @@ export class GeminiService implements IGeminiService {
         modelName: string,
         messages: ChatMessage[],
         temperature: number | undefined,
+        maxOutputTokens: number | undefined,
         tools?: any
     ): Promise<GeminiResult> {
         if (!this.apiKey) {
@@ -65,7 +67,7 @@ export class GeminiService implements IGeminiService {
                     temperature: typeof temperature === 'number' ? temperature : 0.7,
                     topP: 0.95,
                     topK: 40,
-                    maxOutputTokens: 65536,
+                    maxOutputTokens: typeof maxOutputTokens === 'number' ? maxOutputTokens : 8192, // Используем значение из пресета
                 },
             };
 
@@ -97,17 +99,14 @@ export class GeminiService implements IGeminiService {
                 return { text: `{"message": "${errorText}"}` };
             }
 
-            // Ищем вызов функции в ЛЮБОЙ из частей ответа
             const functionCallPart = parts.find(p => p.functionCall);
             const functionCall = functionCallPart ? functionCallPart.functionCall : undefined;
 
-            // Собираем ВЕСЬ текст из всех частей ответа
             const combinedText = parts
                 .map(p => p.text || '')
                 .join('')
                 .trim();
 
-            // Возвращаем объект, который может содержать и текст, и вызов функции
             return {
                 text: combinedText,
                 functionCall: functionCall,

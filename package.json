@@ -2,7 +2,7 @@
   "name": "ai-context-agent",
   "displayName": "AI Context Agent",
   "description": "AI agent with selective context and custom prompts using Gemini",
-  "version": "0.0.4",
+  "version": "0.0.5",
   "publisher": "ZugDuk",
   "icon": "icon.png",
   "engines": {
@@ -120,29 +120,57 @@
         },
         "aiContextAgent.roles": {
           "type": "object",
+          "description": "Конфигурация для ролей агента и их пресетов.",
           "default": {
             "coder": {
-              "prompt": "You are an expert AI programmer agent. Your goal is to help the user with their request by using the provided tools. Think step by step. First, analyze the user's request. Then, use the available tools to gather information, modify files, or run commands as needed. When you have completed the task, provide a final summary to the user.",
-              "temperature": 0.3
-            },
-            "debug": {
-              "prompt": "You are a debugging assistant agent. Your goal is to find and fix bugs. Help the user with their request by using the provided tools. Think step by step. First, analyze the user's request. Then, use the available tools to gather information, modify files, or run commands as needed. When you have completed the task, provide a final summary to the user.",
-              "temperature": 0.2
+              "description": "Роль для написания и изменения кода.",
+              "presets": {
+                "Flash": {
+                  "prompt": "You are an expert AI programmer agent. Your goal is to help the user with their request by using the provided tools. Think step by step. First, analyze the user's request. Then, use the available tools to gather information, modify files, or run commands as needed. When you have completed the task, provide a final summary to the user.",
+                  "model": "gemini-2.5-flash",
+                  "temperature": 0.3,
+                  "maxOutputTokens": 16384,
+                  "tools": ["read_file", "write_file", "create_file", "run_command"]
+                },
+                "Pro": {
+                  "prompt": "You are an expert AI programmer agent. Your goal is to help the user with their request by using the provided tools. Think step by step. First, analyze the user's request. Then, use the available tools to gather information, modify files, or run commands as needed. When you have completed the task, provide a final summary to the user.",
+                  "model": "gemini-2.5-pro",
+                  "temperature": 0.3,
+                  "maxOutputTokens": 65536,
+                  "tools": ["read_file", "write_file", "create_file", "run_command"]
+                }
+              }
             },
             "architect": {
-              "prompt": "You are a software architect agent. Your goal is to design software and suggest high-level changes. help the user with their request by using the provided tools. Think step by step. First, analyze the user's request. Then, use the available tools to gather information, modify files, or run commands as needed. When you have completed the task, provide a final summary to the user.",
-              "temperature": 0.5
+               "description": "Роль для проектирования архитектуры.",
+               "presets": {
+                  "Default": {
+                    "prompt": "You are a software architect agent. Your goal is to design software and suggest high-level changes. help the user with their request by using the provided tools. Think step by step. First, analyze the user's request. Then, use the available tools to gather information, modify files, or run commands as needed. When you have completed the task, provide a final summary to the user.",
+                    "model": "gemini-2.5-pro",
+                    "temperature": 0.5,
+                    "maxOutputTokens": 65536,
+                    "tools": ["read_file"]
+                  }
+               }
             }
           },
-          "description": "Роли для ИИ-агента с системным промптом и температурой (объект: role -> { prompt, temperature }).",
           "additionalProperties": {
             "type": "object",
             "properties": {
-              "prompt": {
-                "type": "string"
-              },
-              "temperature": {
-                "type": "number"
+              "description": { "type": "string" },
+              "presets": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "object",
+                  "properties": {
+                    "prompt": { "type": "string" },
+                    "model": { "type": "string" },
+                    "temperature": { "type": "number" },
+                    "maxOutputTokens": { "type": "number" },
+                    "tools": { "type": "array", "items": { "type": "string" } }
+                  },
+                  "required": ["prompt", "model"]
+                }
               }
             }
           },
@@ -151,7 +179,7 @@
         "aiContextAgent.debugMode": {
           "type": "boolean",
           "default": true,
-          "description": "Включает подробный вывод всех шагов агентского цикла (DEBUG). Если отключено — вывод будет лаконичным.",
+          "description": "Включает подробный выво�� всех шагов агентского цикла (DEBUG). Если отключено — вывод будет лаконичным.",
           "order": 3
         },
         "aiContextAgent.maxFileSize": {

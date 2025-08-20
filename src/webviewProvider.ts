@@ -1,11 +1,10 @@
 // src/webviewProvider.ts
 import * as vscode from 'vscode';
-// FileTreeProvider больше не нужен здесь, убираем для чистоты
 import { AgentOrchestrator } from './agentOrchestrator';
+import { RoleConfig } from './interfaces';
 
 export type UIState = {
     isBusy: boolean;
-    // ИЗМЕНЕНИЕ: Добавляем флаг для показа кнопки "Продолжить"
     showContinueButton?: boolean; 
 };
 
@@ -47,10 +46,8 @@ export class WebviewProvider implements vscode.WebviewViewProvider {
                         this.sendInitialState();
                         break;
                     case 'sendMessage':
-                        // Запускаем новый сеанс
-                        this.orchestrator.startSession(message.text, message.selectedRole, message.model, message.debugMode);
+                        this.orchestrator.startSession(message.text, message.selectedRole, message.selectedPreset, message.debugMode);
                         break;
-                    // ИЗМЕНЕНИЕ: Новая команда для продолжения цикла
                     case 'continue':
                         this.orchestrator.continueSession();
                         break;
@@ -70,7 +67,7 @@ export class WebviewProvider implements vscode.WebviewViewProvider {
 
     private async sendInitialState(): Promise<void> {
         const config = vscode.workspace.getConfiguration('aiContextAgent');
-        const roles = config.get<Record<string, { prompt: string; temperature: number }>>('roles', {});
+        const roles = config.get<Record<string, RoleConfig>>('roles', {});
         const debugMode = config.get<boolean>('debugMode', true);
         this.webview?.postMessage({ command: 'initialState', roles, debugMode });
     }
@@ -89,7 +86,6 @@ export class WebviewProvider implements vscode.WebviewViewProvider {
         const toolkitUri = webview.asWebviewUri(vscode.Uri.joinPath(extensionUri, 'node_modules', '@vscode', 'webview-ui-toolkit', 'dist', 'toolkit.js'));
         const markdownItUri = webview.asWebviewUri(vscode.Uri.joinPath(extensionUri, 'media', 'markdown-it.min.js'));
 
-// ИЗМЕНЕНИЕ: Добавляем кнопку "Continue" в HTML и JS
 return `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -100,7 +96,6 @@ return `<!DOCTYPE html>
     <script nonce="${nonce}" src="${markdownItUri}"></script>
     <title>AI Context Agent</title>
     <style>
-        /* ... (все ваши стили остаются без изменений) ... */
         body, html { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; color: var(--vscode-editor-foreground); background-color: var(--vscode-editor-background); font-family: var(--vscode-font-family); }
         .container { display: flex; flex-direction: column; height: 100vh; }
         .header { display: flex; gap: 8px; padding: 8px; align-items: center; border-bottom: 1px solid var(--vscode-sideBar-border, var(--vscode-editorGroup-border)); }
@@ -126,10 +121,7 @@ return `<!DOCTYPE html>
     <div class="container">
         <div class="header">
             <vscode-dropdown id="roleSelect"></vscode-dropdown>
-            <vscode-dropdown id="modelSelect">
-                <vscode-option value="gemini-2.5-flash">Gemini 2.5 Flash</vscode-option>
-                <vscode-option value="gemini-2.5-pro">Gemini 2.5 Pro</vscode-option>
-            </vscode-dropdown>
+            <vscode-dropdown id="presetSelect"></vscode-dropdown>
             <div class="controls">
                 <vscode-checkbox id="debugToggle">DEBUG</vscode-checkbox>
                 <vscode-button id="clearBtn" appearance="secondary">Clear</vscode-button>
@@ -148,10 +140,12 @@ return `<!DOCTYPE html>
     <script nonce="${nonce}">
         const md = window.markdownit({ html: false, linkify: true, typographer: true });
         const vscode = acquireVsCodeApi();
+        
+        let rolesData = {};
 
         const chat = document.getElementById('chat');
         const roleSelect = document.getElementById('roleSelect');
-        const modelSelect = document.getElementById('modelSelect');
+        const presetSelect = document.getElementById('presetSelect');
         const debugToggle = document.getElementById('debugToggle');
         const userInput = document.getElementById('userInput');
         const sendBtn = document.getElementById('sendBtn');
@@ -162,7 +156,8 @@ return `<!DOCTYPE html>
             const msg = event.data;
             switch(msg.command) {
                 case 'initialState':
-                    populateRoles(msg.roles);
+                    rolesData = msg.roles;
+                    populateRoles(rolesData);
                     debugToggle.checked = msg.debugMode;
                     break;
                 case 'addMessage':
@@ -189,7 +184,28 @@ return `<!DOCTYPE html>
                 option.textContent = key;
                 roleSelect.appendChild(option);
             }
+            // Trigger change to populate presets for the first role
+            updatePresets();
         }
+
+        function updatePresets() {
+            const selectedRoleKey = roleSelect.value;
+            const role = rolesData[selectedRoleKey];
+            presetSelect.innerHTML = '';
+
+            if (role && role.presets) {
+                for (const key in role.presets) {
+                    const option = document.createElement('vscode-option');
+                    option.value = key;
+                    option.textContent = key;
+                    presetSelect.appendChild(option);
+                }
+            } else {
+                 presetSelect.innerHTML = '<vscode-option value="">(no presets)</vscode-option>';
+            }
+        }
+        
+        roleSelect.addEventListener('change', updatePresets);
 
         function addMessage(message) {
             const div = document.createElement('div');
@@ -221,12 +237,12 @@ return `<!DOCTYPE html>
 
         sendBtn.addEventListener('click', () => {
             const text = userInput.value.trim();
-            if (!text) return;
+            if (!text || !roleSelect.value || !presetSelect.value) return;
             vscode.postMessage({
                 command: 'sendMessage',
                 text: text,
                 selectedRole: roleSelect.value,
-                model: modelSelect.value,
+                selectedPreset: presetSelect.value,
                 debugMode: debugToggle.checked
             });
             userInput.value = '';
