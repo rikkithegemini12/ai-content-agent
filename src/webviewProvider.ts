@@ -1,12 +1,12 @@
 // src/webviewProvider.ts
 import * as vscode from 'vscode';
-import { FileTreeProvider } from './fileTreeProvider';
+// FileTreeProvider больше не нужен здесь, убираем для чистоты
 import { AgentOrchestrator } from './agentOrchestrator';
 
 export type UIState = {
     isBusy: boolean;
-    showNextStep?: boolean;
-    nextStepLabel?: string;
+    // ИЗМЕНЕНИЕ: Добавляем флаг для показа кнопки "Продолжить"
+    showContinueButton?: boolean; 
 };
 
 export class WebviewProvider implements vscode.WebviewViewProvider {
@@ -40,14 +40,19 @@ export class WebviewProvider implements vscode.WebviewViewProvider {
 
         this.webview.onDidReceiveMessage(async (message) => {
             try {
+                if (!this.orchestrator) return;
+
                 switch (message.command) {
                     case 'getInitialState':
                         this.sendInitialState();
                         break;
                     case 'sendMessage':
-                        if (this.orchestrator) {
-                            await this.orchestrator.run(message.text, message.selectedRole, message.model, message.debugMode);
-                        }
+                        // Запускаем новый сеанс
+                        this.orchestrator.startSession(message.text, message.selectedRole, message.model, message.debugMode);
+                        break;
+                    // ИЗМЕНЕНИЕ: Новая команда для продолжения цикла
+                    case 'continue':
+                        this.orchestrator.continueSession();
                         break;
                     case 'updateDebugMode':
                         await vscode.workspace.getConfiguration('aiContextAgent').update('debugMode', message.value, vscode.ConfigurationTarget.Global);
@@ -84,120 +89,37 @@ export class WebviewProvider implements vscode.WebviewViewProvider {
         const toolkitUri = webview.asWebviewUri(vscode.Uri.joinPath(extensionUri, 'node_modules', '@vscode', 'webview-ui-toolkit', 'dist', 'toolkit.js'));
         const markdownItUri = webview.asWebviewUri(vscode.Uri.joinPath(extensionUri, 'media', 'markdown-it.min.js'));
 
+// ИЗМЕНЕНИЕ: Добавляем кнопку "Continue" в HTML и JS
 return `<!DOCTYPE html>
 <html lang="en">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${webview.cspSource} 'unsafe-inline'; script-src 'nonce-${nonce}'; font-src ${webview.cspSource};">
-
     <script type="module" nonce="${nonce}" src="${toolkitUri}"></script>
     <script nonce="${nonce}" src="${markdownItUri}"></script>
-
     <title>AI Context Agent</title>
     <style>
-        body, html {
-            margin: 0;
-            padding: 0;
-            width: 100%;
-            height: 100%;
-            overflow: hidden;
-            color: var(--vscode-editor-foreground);
-            background-color: var(--vscode-editor-background);
-            font-family: var(--vscode-font-family);
-        }
-        .container {
-            display: flex;
-            flex-direction: column;
-            height: 100vh;
-        }
-        .header {
-            display: flex;
-            gap: 8px;
-            padding: 8px;
-            align-items: center;
-            border-bottom: 1px solid var(--vscode-sideBar-border, var(--vscode-editorGroup-border));
-        }
-        .header vscode-dropdown {
-            min-width: 120px;
-        }
-        .header .controls {
-            margin-left: auto;
-            display: flex;
-            gap: 8px;
-            align-items: center;
-        }
-        .chat-container {
-            flex-grow: 1;
-            overflow-y: auto;
-            padding: 8px;
-        }
-        .message {
-            margin-bottom: 12px;
-            white-space: pre-wrap;
-            word-wrap: break-word;
-        }
-        .message strong {
-            display: block;
-            margin-bottom: 4px;
-            font-size: 0.8em;
-            opacity: 0.8;
-        }
-        .message.user {
-            background-color: var(--vscode-list-activeSelectionBackground);
-            padding: 8px;
-            border-radius: 4px;
-        }
-        .message.model {
-            background-color: var(--vscode-input-background);
-            padding: 8px;
-            border-radius: 4px;
-        }
-        .message.system, .message.error {
-            padding: 4px 8px;
-            font-size: 0.9em;
-            opacity: 0.8;
-            border-left: 3px solid var(--vscode-editorWarning-foreground);
-        }
-        .message.error {
-             border-left-color: var(--vscode-editorError-foreground);
-             color: var(--vscode-editorError-foreground);
-        }
-        .input-area {
-            display: flex;
-            padding: 8px;
-            gap: 8px;
-            border-top: 1px solid var(--vscode-sideBar-border, var(--vscode-editorGroup-border));
-            align-items: flex-start;
-        }
-        vscode-text-area {
-            flex-grow: 1;
-            width: 100%;
-        }
-        .action-buttons {
-            display: flex;
-            flex-direction: column;
-            gap: 8px;
-        }
-        .hidden {
-            display: none;
-        }
-        pre {
-            background-color: var(--vscode-textBlockQuote-background);
-            border: 1px solid var(--vscode-textBlockQuote-border);
-            padding: 10px;
-            border-radius: 4px;
-            overflow-x: auto;
-        }
-        code {
-            font-family: var(--vscode-editor-font-family);
-            font-size: var(--vscode-editor-font-size);
-        }
-        p > code {
-            background-color: var(--vscode-textCodeBlock-background);
-            padding: 2px 4px;
-            border-radius: 3px;
-        }
+        /* ... (все ваши стили остаются без изменений) ... */
+        body, html { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; color: var(--vscode-editor-foreground); background-color: var(--vscode-editor-background); font-family: var(--vscode-font-family); }
+        .container { display: flex; flex-direction: column; height: 100vh; }
+        .header { display: flex; gap: 8px; padding: 8px; align-items: center; border-bottom: 1px solid var(--vscode-sideBar-border, var(--vscode-editorGroup-border)); }
+        .header vscode-dropdown { min-width: 120px; }
+        .header .controls { margin-left: auto; display: flex; gap: 8px; align-items: center; }
+        .chat-container { flex-grow: 1; overflow-y: auto; padding: 8px; }
+        .message { margin-bottom: 12px; white-space: pre-wrap; word-wrap: break-word; }
+        .message strong { display: block; margin-bottom: 4px; font-size: 0.8em; opacity: 0.8; }
+        .message.user { background-color: var(--vscode-list-activeSelectionBackground); padding: 8px; border-radius: 4px; }
+        .message.model { background-color: var(--vscode-input-background); padding: 8px; border-radius: 4px; }
+        .message.system, .message.error { padding: 4px 8px; font-size: 0.9em; opacity: 0.8; border-left: 3px solid var(--vscode-editorWarning-foreground); }
+        .message.error { border-left-color: var(--vscode-editorError-foreground); color: var(--vscode-editorError-foreground); }
+        .input-area { display: flex; padding: 8px; gap: 8px; border-top: 1px solid var(--vscode-sideBar-border, var(--vscode-editorGroup-border)); align-items: flex-start; }
+        vscode-text-area { flex-grow: 1; width: 100%; }
+        .action-buttons { display: flex; flex-direction: column; gap: 8px; }
+        .hidden { display: none; }
+        pre { background-color: var(--vscode-textBlockQuote-background); border: 1px solid var(--vscode-textBlockQuote-border); padding: 10px; border-radius: 4px; overflow-x: auto; }
+        code { font-family: var(--vscode-editor-font-family); font-size: var(--vscode-editor-font-size); }
+        p > code { background-color: var(--vscode-textCodeBlock-background); padding: 2px 4px; border-radius: 3px; }
     </style>
 </head>
 <body>
@@ -218,17 +140,13 @@ return `<!DOCTYPE html>
             <vscode-text-area id="userInput" placeholder="Your request..." rows="3"></vscode-text-area>
             <div class="action-buttons">
                 <vscode-button id="sendBtn" appearance="primary">Send</vscode-button>
+                <vscode-button id="continueBtn" appearance="primary" class="hidden">Continue</vscode-button>
             </div>
         </div>
     </div>
 
     <script nonce="${nonce}">
-        const md = window.markdownit({
-            html: false,
-            linkify: true,
-            typographer: true
-        });
-
+        const md = window.markdownit({ html: false, linkify: true, typographer: true });
         const vscode = acquireVsCodeApi();
 
         const chat = document.getElementById('chat');
@@ -237,6 +155,7 @@ return `<!DOCTYPE html>
         const debugToggle = document.getElementById('debugToggle');
         const userInput = document.getElementById('userInput');
         const sendBtn = document.getElementById('sendBtn');
+        const continueBtn = document.getElementById('continueBtn');
         const clearBtn = document.getElementById('clearBtn');
 
         window.addEventListener('message', event => {
@@ -290,8 +209,14 @@ return `<!DOCTYPE html>
         }
 
         function updateUI(state) {
-            sendBtn.disabled = state.isBusy;
-            userInput.disabled = state.isBusy;
+            const isBusy = state.isBusy;
+            const showContinue = state.showContinueButton;
+
+            sendBtn.disabled = isBusy;
+            userInput.disabled = isBusy;
+            
+            sendBtn.classList.toggle('hidden', showContinue);
+            continueBtn.classList.toggle('hidden', !showContinue);
         }
 
         sendBtn.addEventListener('click', () => {
@@ -306,6 +231,10 @@ return `<!DOCTYPE html>
             });
             userInput.value = '';
         });
+
+        continueBtn.addEventListener('click', () => {
+            vscode.postMessage({ command: 'continue' });
+        });
         
         clearBtn.addEventListener('click', () => {
             vscode.postMessage({ command: 'clearChat' });
@@ -318,7 +247,11 @@ return `<!DOCTYPE html>
         userInput.addEventListener('keydown', (e) => {
             if (e.key === 'Enter' && !e.shiftKey) {
                 e.preventDefault();
-                sendBtn.click();
+                if (!continueBtn.classList.contains('hidden')) {
+                    continueBtn.click();
+                } else {
+                    sendBtn.click();
+                }
             }
         });
         

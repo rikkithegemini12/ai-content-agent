@@ -11,20 +11,23 @@ export class ActionExecutor implements IActionExecutor {
     constructor(private webviewProvider: WebviewProvider) {}
 
     public async execute(action: AgentAction): Promise<string> {
+        console.log('--- ACTION EXECUTOR: Received action ---');
+        console.log('Action:', JSON.stringify(action, null, 2));
         switch (action.type) {
             case 'read_file':
                 return this.executeFileOperation('read', action.payload?.path);
             case 'write_file':
                 return this.executeFileOperation('write', action.payload?.path, action.payload?.content);
             case 'create_file':
+                console.log('--- ACTION EXECUTOR: Matched "create_file" case ---');
                 return this.executeFileOperation('create', action.payload?.path, action.payload?.content);
             case 'run_command':
                 return this.executeCommand(action.payload?.command, action.payload?.cwd);
-            case 'message':
-                this.webviewProvider.postModelMessage(action.payload?.text ?? action.explanation ?? '');
-                return `MESSAGE_SENT: User has been notified.`;
-            case 'noop':
-                return 'NOOP: No operation performed. Task is considered complete.';
+            // case 'message':
+            //     this.webviewProvider.postModelMessage(action.payload?.text ?? action.explanation ?? '');
+            //     return `MESSAGE_SENT: User has been notified.`;
+            // case 'noop':
+            //     return 'NOOP: No operation performed. Task is considered complete.';
             default:
                 const unknownType = (action as any).type;
                 this.webviewProvider.postErrorMessage(`Unknown action type received from model: '${unknownType}'`);
@@ -33,9 +36,11 @@ export class ActionExecutor implements IActionExecutor {
     }
 
     private async executeFileOperation(operation: 'read' | 'write' | 'create', filePath: string, content?: string): Promise<string> {
+        console.log(`--- FILE OPERATION: Starting '${operation}' for path '${filePath}' ---`);
         try {
             const workspaceRoot = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
             if (!workspaceRoot) {
+                console.error('!!! FILE OPERATION FAILED: No workspace folder open');
                 throw new Error('No workspace folder open');
             }
 
@@ -61,6 +66,8 @@ export class ActionExecutor implements IActionExecutor {
                     throw new Error(`Unknown operation: ${operation}`);
             }
         } catch (error: any) {
+            console.error('!!! FILE OPERATION FAILED IN CATCH BLOCK !!!');
+            console.error(error);
             return `ERROR:${error.message}`;
         }
     }

@@ -122,15 +122,15 @@
           "type": "object",
           "default": {
             "coder": {
-              "prompt": "You are an expert AI programmer agent. Your goal is to help the user. You MUST respond with a single JSON object: `{\"actions\": [{\"type\": \"action_name\", \"payload\": {...}}]}`. Available actions: `read_file`, `write_file`, `run_command`, `message`, `noop`. Use `message` to talk to the user or explain things. Use `noop` when the task is complete. Use relative paths for files. Analyze the request, plan your steps, and then provide the JSON response.\n\n{file_tree}\n\n{file_contents}\n\n{user_request}",
+              "prompt": "You are an expert AI programmer agent. Your goal is to help the user with their request by using the provided tools. Think step by step. First, analyze the user's request. Then, use the available tools to gather information, modify files, or run commands as needed. When you have completed the task, provide a final summary to the user.",
               "temperature": 0.3
             },
             "debug": {
-              "prompt": "You are a debugging assistant agent. Your goal is to find and fix bugs. You MUST respond with a single JSON object: `{\"actions\": [{\"type\": \"action_name\", \"payload\": {...}}]}`. Available actions: `read_file`, `write_file`, `run_command`, `message`, `noop`. Prioritize reading files and analyzing code to find the root cause. Use `message` to explain your findings. Use `noop` when the task is complete.\n\n{file_tree}\n\n{file_contents}\n\n{user_request}",
+              "prompt": "You are a debugging assistant agent. Your goal is to find and fix bugs. Help the user with their request by using the provided tools. Think step by step. First, analyze the user's request. Then, use the available tools to gather information, modify files, or run commands as needed. When you have completed the task, provide a final summary to the user.",
               "temperature": 0.2
             },
             "architect": {
-              "prompt": "You are a software architect agent. Your goal is to design software and suggest high-level changes. You MUST respond with a single JSON object: `{\"actions\": [{\"type\": \"action_name\", \"payload\": {...}}]}`. Available actions: `read_file`, `write_file`, `run_command`, `message`, `noop`. Focus on creating or modifying design documents or scaffolding new modules. Use `message` to explain your design choices. Use `noop` when the task is complete.\n\n{file_tree}\n\n{file_contents}\n\n{user_request}",
+              "prompt": "You are a software architect agent. Your goal is to design software and suggest high-level changes. help the user with their request by using the provided tools. Think step by step. First, analyze the user's request. Then, use the available tools to gather information, modify files, or run commands as needed. When you have completed the task, provide a final summary to the user.",
               "temperature": 0.5
             }
           },

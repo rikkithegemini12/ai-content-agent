@@ -4,11 +4,15 @@ import { IPromptBuilder, PromptContext } from './interfaces';
 
 export class PromptBuilderService implements IPromptBuilder {
     public build(context: PromptContext): ChatMessage[] {
-        const { userRequest, rolePromptTemplate, fileTreeString, fileContents, history } = context;
+        // ИЗМЕНЕНО: извлекаем currentDirectory из контекста
+        const { userRequest, rolePromptTemplate, fileTreeString, fileContents, currentDirectory } = context;
 
-        // Пока что шаблоны захардкожены здесь. На следующем шаге мы вынесем их в config.
+        // 1. Собираем динамический контекст (файлы, дерево, CWD) в одну большую строку
         const fileTreeContext = `This is the file structure of the project:\n\`\`\`\n${fileTreeString}\`\`\``;
         
+        // ДОБАВЛЕНО: Контекст текущей директории
+        const currentDirectoryContext = `The current working directory for executing commands is: \`${currentDirectory}\` (relative to the project root). All file paths in tools should also be relative to the project root.`;
+
         let filesContentContext = '';
         if (fileContents && fileContents.length > 0) {
             filesContentContext = '\nHere is the content of the currently selected files:\n';
@@ -17,31 +21,30 @@ export class PromptBuilderService implements IPromptBuilder {
                 filesContentContext += `\n--- ${normalizedPath} ---\n${f.content}\n`;
             }
         } else {
-            filesContentContext = '\nNo files are currently selected. You can request to read files using the `read_file` action.';
+            filesContentContext = '\nNo files are currently selected. You can request to read files using the `read_file` tool.';
         }
 
-        const finalUserRequest = `\nMy request is: "${userRequest}"\n\nPlease provide your response as a single JSON object.`;
-
-        // Заменяем плейсхолдеры
-        let finalSystemPrompt = rolePromptTemplate
-            .replace('{file_tree}', fileTreeContext)
-            .replace('{file_contents}', filesContentContext)
-            .replace('{user_request}', finalUserRequest);
-            
+        // Составляющие полного контекста для модели
+        const fullContext = `${fileTreeContext}\n\n${currentDirectoryContext}\n${filesContentContext}`;
 
         const messages: ChatMessage[] = [];
 
-        // Добавляем системный промпт как первое сообщение от пользователя
-        messages.push({ role: 'user', parts: [{ text: finalSystemPrompt }] });
-        messages.push({ role: 'model', parts: [{ text: 'Understood. I will act as requested and provide my response in the specified JSON format.' }] });
+        // 2. Добавляем системную инструкцию (роль)
+        messages.push({
+            role: 'system',
+            parts: [{ text: rolePromptTemplate }]
+        });
 
-        // Добавляем историю, если она есть
-        if (history && history.length > 0) {
-            messages.push(...history);
-        }
-        
-        // Основной запрос пользователя добавляется в конце, так как системный промпт уже содержит все инструкции
-        // Мы уже встроили его в `finalSystemPrompt`, поэтому отдельного сообщения не нужно.
+        // 3. Добавляем сообщение пользователя, разделенное на части (parts)
+        messages.push({
+            role: 'user',
+            parts: [
+                // Part 1: Весь контекст
+                { text: `Context:\n${fullContext}` },
+                // Part 2: Прямой запрос пользователя
+                { text: `\nUser Request: "${userRequest}"` }
+            ]
+        });
 
         return messages;
     }

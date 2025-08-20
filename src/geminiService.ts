@@ -3,24 +3,26 @@ import * as vscode from 'vscode';
 import axios from 'axios';
 
 export interface ChatMessage {
-    role: 'user' | 'model' | 'system'; // Добавляем 'system'
-    parts: { text: string }[];
+    role: 'user' | 'model' | 'system' | 'function';
+    parts: any[]; // Делаем более гибким для поддержки functionCall/functionResponse
 }
 
 export interface GeminiResult {
     text: string;
+    functionCall?: any; // Поле для возврата вызова функции
     debug?: {
         requestPayload?: any;
         response?: any;
     };
 }
 
-// Интерфейс теперь описывает только одну обязанность - генерацию ответа.
+// Интерфейс теперь описывает поддержку инструментов
 export interface IGeminiService {
     generateResponse(
         modelName: string,
         messages: ChatMessage[],
         temperature: number | undefined,
+        tools?: any // Добавляем опциональный параметр для инструментов
     ): Promise<GeminiResult>;
 }
 
@@ -47,21 +49,19 @@ export class GeminiService implements IGeminiService {
         modelName: string,
         messages: ChatMessage[],
         temperature: number | undefined,
+        tools?: any
     ): Promise<GeminiResult> {
         if (!this.apiKey) {
             throw new Error('Gemini API key not configured (aiContextAgent.geminiApiKey).');
         }
 
         try {
-            // Системный промпт теперь передается внутри messages.
-            // Мы должны извлечь его и поместить в `systemInstruction`.
             const systemInstruction = messages.find(m => m.role === 'system');
             const otherMessages = messages.filter(m => m.role !== 'system');
             
             const payload: any = {
                 contents: otherMessages,
                 generationConfig: {
-                    responseMimeType: "application/json",
                     temperature: typeof temperature === 'number' ? temperature : 0.7,
                     topP: 0.95,
                     topK: 40,
@@ -74,6 +74,10 @@ export class GeminiService implements IGeminiService {
                     parts: systemInstruction.parts
                 };
             }
+
+            if (tools) {
+                payload.tools = tools;
+            }
             
             const url = `${this.baseUrl}/${modelName}:generateContent?key=${this.apiKey}`;
 
@@ -82,34 +86,37 @@ export class GeminiService implements IGeminiService {
                 timeout: 120000
             });
 
-            let text = '';
-            if (response.data?.candidates?.[0]?.content?.parts?.[0]?.text) {
-                text = response.data.candidates[0].content.parts[0].text;
-            } else {
-                const errorText = `Error: Model returned an unexpected response format. Raw data: ${JSON.stringify(response.data)}`;
-                console.error(errorText);
-                text = JSON.stringify({
-                    actions: [{
-                        type: 'message',
-                        payload: { text: errorText }
-                    }]
-                });
+            const content = response.data?.candidates?.[0]?.content;
+            const parts = content?.parts;
+            const debugInfo = { requestPayload: payload, response: response.data };
+            const debugMode = vscode.workspace.getConfiguration('aiContextAgent').get<boolean>('debugMode', true);
+
+            if (!Array.isArray(parts) || parts.length === 0) {
+                const errorText = `Error: Model returned an unexpected or empty response format.`;
+                console.error(errorText, response.data);
+                return { text: `{"message": "${errorText}"}` };
             }
 
-            const debugConfig = vscode.workspace.getConfiguration('aiContextAgent').get<boolean>('debugMode', true);
-            if (debugConfig) {
-                return {
-                    text,
-                    debug: {
-                        requestPayload: payload,
-                        response: response.data
-                    }
-                };
-            }
+            // Ищем вызов функции в ЛЮБОЙ из частей ответа
+            const functionCallPart = parts.find(p => p.functionCall);
+            const functionCall = functionCallPart ? functionCallPart.functionCall : undefined;
 
-            return { text };
+            // Собираем ВЕСЬ текст из всех частей ответа
+            const combinedText = parts
+                .map(p => p.text || '')
+                .join('')
+                .trim();
+
+            // Возвращаем объект, который может содержать и текст, и вызов функции
+            return {
+                text: combinedText,
+                functionCall: functionCall,
+                debug: debugMode ? debugInfo : undefined
+            };
+
         } catch (error: any) {
             if (error.response) {
+                console.error("Gemini API Error Response:", error.response.data);
                 throw new Error(`Gemini API error: ${error.response.status} - ${error.response.data?.error?.message || JSON.stringify(error.response.data)}`);
             } else if (error.request) {
                 throw new Error('Network error: Unable to reach Gemini API');

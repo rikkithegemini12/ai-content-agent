@@ -5,7 +5,7 @@ import { ChatMessage, GeminiResult } from './geminiService';
  * Определяет структуру действия, которое может выполнить агент.
  */
 export type AgentAction = {
-    type: 'read_file' | 'write_file' | 'create_file' | 'run_command' | 'message' | 'noop';
+    type: 'read_file' | 'write_file' | 'create_file' | 'run_command';
     payload?: any;
     explanation?: string;
 };
@@ -18,7 +18,8 @@ export interface PromptContext {
     rolePromptTemplate: string;
     fileTreeString: string;
     fileContents: { path: string; content: string }[];
-    history: ChatMessage[];
+    history: ChatMessage[];    
+    currentDirectory: string;
 }
 
 /**

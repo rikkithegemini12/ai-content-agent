@@ -1,3 +1,4 @@
+// src/geminiCliService.ts
 import { OAuth2Client } from 'google-auth-library';
 import * as fs from 'fs/promises';
 import * as path from 'path';
@@ -5,11 +6,10 @@ import * as os from 'os';
 import { IGeminiService, GeminiResult, ChatMessage } from './geminiService';
 import * as vscode from 'vscode';
 
-// --- Константы из Kilo Code ---
+// --- Константы ---
 const OAUTH_CLIENT_ID = '681255809395-oo8ft2oprdrnp9e3aqf6av3hmdib135j.apps.googleusercontent.com';
 const OAUTH_CLIENT_SECRET = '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';
 const OAUTH_REDIRECT_URI = 'http://localhost:45289';
-
 const CODE_ASSIST_ENDPOINT = 'https://cloudcode-pa.googleapis.com';
 const CODE_ASSIST_API_VERSION = 'v1internal';
 
@@ -24,7 +24,6 @@ interface OAuthCredentials {
 interface GenerationConfig {
     temperature?: number;
     maxOutputTokens?: number;
-    responseMimeType?: string;
     topP?: number;
     topK?: number;
 }
@@ -37,7 +36,8 @@ interface GenerateContentRequest {
         generationConfig?: GenerationConfig;
         systemInstruction?: {
             parts: { text: string }[];
-        }
+        };
+        tools?: any;
     };
 }
 
@@ -56,6 +56,7 @@ export class GeminiCliService implements IGeminiService {
         modelName: string,
         messages: ChatMessage[],
         temperature: number | undefined,
+        tools?: any
     ): Promise<GeminiResult> {
         await this.ensureAuthenticated();
         const projectId = await this.discoverProjectId();
@@ -69,7 +70,6 @@ export class GeminiCliService implements IGeminiService {
             request: {
                 contents: otherMessages,
                 generationConfig: {
-                    responseMimeType: "application/json",
                     temperature: typeof temperature === 'number' ? temperature : 0.7,
                     topP: 0.95,
                     topK: 40,
@@ -84,26 +84,41 @@ export class GeminiCliService implements IGeminiService {
             };
         }
 
+        if (tools) {
+            payload.request.tools = tools;
+        }
 
         try {
             const response = await this.callEndpoint("generateContent", payload, "json");
             
-            let text = '';
-            const responseData = response.data?.response; 
-            if (responseData?.candidates?.[0]?.content?.parts?.[0]?.text) {
-                const rawText = responseData.candidates[0].content.parts[0].text;
-                text = rawText; // Больше не адаптируем, возвращаем как есть
-            } else {
-                const errorText = `Error: Model returned an unexpected response format. Raw data: ${JSON.stringify(response.data)}`;
-                console.error(errorText);
-                text = JSON.stringify({ actions: [{ type: 'message', payload: { text: errorText } }] });
+            const content = response.data?.response?.candidates?.[0]?.content;
+            const parts = content?.parts;
+            const debugInfo = { requestPayload: payload, response: response.data };
+            const debugMode = vscode.workspace.getConfiguration('aiContextAgent').get<boolean>('debugMode', true);
+
+            if (!Array.isArray(parts) || parts.length === 0) {
+                const errorText = `Error: Model returned an unexpected or empty response format.`;
+                console.error(errorText, response.data);
+                return { text: `{"message": "${errorText}"}` };
             }
 
-            const debugConfig = vscode.workspace.getConfiguration('aiContextAgent').get<boolean>('debugMode', true);
-            if (debugConfig) {
-                return { text, debug: { requestPayload: payload, response: response.data } };
-            }
-            return { text };
+            // Ищем вызов функции в ЛЮБОЙ из частей ответа
+            const functionCallPart = parts.find(p => p.functionCall);
+            const functionCall = functionCallPart ? functionCallPart.functionCall : undefined;
+
+            // Собираем ВЕСЬ текст из всех частей ответа
+            const combinedText = parts
+                .map(p => p.text || '')
+                .join('')
+                .trim();
+
+            // Возвращаем объект, который может содержать и текст, и вызов функции
+            return {
+                text: combinedText,
+                functionCall: functionCall,
+                debug: debugMode ? debugInfo : undefined
+            };
+
         } catch (error: any) {
             console.error("Gemini API generateContent error:", error);
             throw new Error(`Ошибка API Gemini: ${error.message}`);
@@ -141,6 +156,7 @@ export class GeminiCliService implements IGeminiService {
                         expiry_date: credentials.expiry_date || Date.now() + 3600000,
                     };
                     await fs.writeFile(this.credPath, JSON.stringify(this.credentials, null, 2));
+                    this.authClient.setCredentials(this.credentials);
                 }
             } catch (error: any) {
                 throw new Error(`Ошибка обновления токена Gemini CLI: ${error.message}`);
@@ -168,7 +184,7 @@ export class GeminiCliService implements IGeminiService {
         }
     }
 
-    private async discoverProjectId(): Promise<string> {
+    private async discoverProjectId(): Promise<string> {  
         if (this.projectId) {
             return this.projectId;
         }
