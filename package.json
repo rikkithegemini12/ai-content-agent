@@ -2,7 +2,7 @@
   "name": "ai-context-agent",
   "displayName": "AI Context Agent",
   "description": "AI agent with selective context and custom prompts using Gemini",
-  "version": "0.0.5",
+  "version": "0.0.6",
   "publisher": "ZugDuk",
   "icon": "icon.png",
   "engines": {
@@ -109,13 +109,13 @@
             "geminiCli"
           ],
           "default": "apiKey",
-          "description": "Способ аутентификации. 'apiKey' - через ключ Gemini API. 'geminiCli' - через учетные данные, полученные от `gemini auth login` (требует установленного Gemini CLI).",
+          "description": "Способ аутентификации.",
           "order": 0
         },
         "aiContextAgent.geminiApiKey": {
           "type": "string",
           "default": "",
-          "description": "Gemini API Key (используется только если выбран метод аутентификации 'apiKey')",
+          "description": "Gemini API Key (используется только если выбран метод 'apiKey')",
           "order": 1
         },
         "aiContextAgent.roles": {
@@ -126,18 +126,26 @@
               "description": "Роль для написания и изменения кода.",
               "presets": {
                 "Flash": {
-                  "prompt": "You are an expert AI programmer agent. Your goal is to help the user with their request by using the provided tools. Think step by step. First, analyze the user's request. Then, use the available tools to gather information, modify files, or run commands as needed. When you have completed the task, provide a final summary to the user.",
+                  "prompt": "You are an expert AI programmer agent...",
                   "model": "gemini-2.5-flash",
-                  "temperature": 0.3,
-                  "maxOutputTokens": 16384,
-                  "tools": ["read_file", "write_file", "create_file", "run_command"]
+                  "tools": ["read_file", "write_file", "create_file", "run_command"],
+                  "generationConfig": {
+                    "temperature": 0.3,
+                    "maxOutputTokens": 32768
+                  }
                 },
                 "Pro": {
-                  "prompt": "You are an expert AI programmer agent. Your goal is to help the user with their request by using the provided tools. Think step by step. First, analyze the user's request. Then, use the available tools to gather information, modify files, or run commands as needed. When you have completed the task, provide a final summary to the user.",
+                  "prompt": "You are an expert AI programmer agent...",
                   "model": "gemini-2.5-pro",
-                  "temperature": 0.3,
-                  "maxOutputTokens": 65536,
-                  "tools": ["read_file", "write_file", "create_file", "run_command"]
+                  "tools": ["read_file", "write_file", "create_file", "run_command"],
+                  "generationConfig": {
+                    "temperature": 0.3,
+                    "maxOutputTokens": 65536,
+                    "thinkingConfig": {
+                        "thinkingBudget": 26214,
+                        "includeThoughts": true
+                    }
+                  }
                 }
               }
             },
@@ -145,11 +153,17 @@
                "description": "Роль для проектирования архитектуры.",
                "presets": {
                   "Default": {
-                    "prompt": "You are a software architect agent. Your goal is to design software and suggest high-level changes. help the user with their request by using the provided tools. Think step by step. First, analyze the user's request. Then, use the available tools to gather information, modify files, or run commands as needed. When you have completed the task, provide a final summary to the user.",
+                    "prompt": "You are a software architect agent...",
                     "model": "gemini-2.5-pro",
-                    "temperature": 0.5,
-                    "maxOutputTokens": 65536,
-                    "tools": ["read_file"]
+                    "tools": ["read_file"],
+                    "generationConfig": {
+                      "temperature": 0.6,
+                      "maxOutputTokens": 65536,
+                      "thinkingConfig": {
+                        "thinkingBudget": 26214,
+                        "includeThoughts": true
+                    }
+                    }
                   }
                }
             }
@@ -165,9 +179,11 @@
                   "properties": {
                     "prompt": { "type": "string" },
                     "model": { "type": "string" },
-                    "temperature": { "type": "number" },
-                    "maxOutputTokens": { "type": "number" },
-                    "tools": { "type": "array", "items": { "type": "string" } }
+                    "tools": { "type": "array", "items": { "type": "string" } },
+                    "generationConfig": { 
+                      "type": "object",
+                      "additionalProperties": true
+                    }
                   },
                   "required": ["prompt", "model"]
                 }
@@ -179,7 +195,7 @@
         "aiContextAgent.debugMode": {
           "type": "boolean",
           "default": true,
-          "description": "Включает подробный выво�� всех шагов агентского цикла (DEBUG). Если отключено — вывод будет лаконичным.",
+          "description": "Включает подробный вывод.",
           "order": 3
         },
         "aiContextAgent.maxFileSize": {
@@ -190,26 +206,8 @@
         },
         "aiContextAgent.customExcludePatterns": {
           "type": "array",
-          "default": [
-            "*.jpg",
-            "*.jpeg",
-            "*.png",
-            "*.gif",
-            "*.svg",
-            "*.ico",
-            "*.webp",
-            "*.pdf",
-            "*.zip",
-            "*.gz",
-            ".vscode/",
-            "tmp/",
-            "cache/",
-            "*.tmp",
-            "*.temp",
-            "*.bak",
-            "*.bkp"
-          ],
-          "description": "Additional user-defined patterns to exclude files and folders from the context (uses .gitignore syntax).",
+          "default": [],
+          "description": "Additional user-defined patterns to exclude files.",
           "order": 5
         },
         "aiContextAgent.fileTreeScope": {
@@ -219,7 +217,7 @@
             "full"
           ],
           "default": "selected",
-          "description": "Determines which file structure to send to the model: only the selected files ('selected'), or the entire workspace ('full'), respecting .gitignore and exclude patterns.",
+          "description": "Determines which file structure to send to the model.",
           "order": 6
         }
       }

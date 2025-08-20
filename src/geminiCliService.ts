@@ -5,6 +5,7 @@ import * as path from 'path';
 import * as os from 'os';
 import { IGeminiService, GeminiResult, ChatMessage } from './geminiService';
 import * as vscode from 'vscode';
+import { GenerationConfig } from './interfaces';
 
 // --- Константы ---
 const OAUTH_CLIENT_ID = '681255809395-oo8ft2oprdrnp9e3aqf6av3hmdib135j.apps.googleusercontent.com';
@@ -19,13 +20,6 @@ interface OAuthCredentials {
     refresh_token: string;
     token_type: string;
     expiry_date: number;
-}
-
-interface GenerationConfig {
-    temperature?: number;
-    maxOutputTokens?: number;
-    topP?: number;
-    topK?: number;
 }
 
 interface GenerateContentRequest {
@@ -55,8 +49,7 @@ export class GeminiCliService implements IGeminiService {
     public async generateResponse(
         modelName: string,
         messages: ChatMessage[],
-        temperature: number | undefined,
-        maxOutputTokens: number | undefined,
+        generationConfig: GenerationConfig | undefined,
         tools?: any
     ): Promise<GeminiResult> {
         await this.ensureAuthenticated();
@@ -70,12 +63,7 @@ export class GeminiCliService implements IGeminiService {
             project: projectId,
             request: {
                 contents: otherMessages,
-                generationConfig: {
-                    temperature: typeof temperature === 'number' ? temperature : 0.7,
-                    topP: 0.95,
-                    topK: 40,
-                    maxOutputTokens: typeof maxOutputTokens === 'number' ? maxOutputTokens : 8192,
-                },
+                generationConfig: generationConfig || {},
             }
         };
 
@@ -100,19 +88,14 @@ export class GeminiCliService implements IGeminiService {
             if (!Array.isArray(parts) || parts.length === 0) {
                 const errorText = `Error: Model returned an unexpected or empty response format.`;
                 console.error(errorText, response.data);
-                return { text: `{"message": "${errorText}"}` };
+                return { parts: [{ text: `{"message": "${errorText}"}` }] };
             }
 
             const functionCallPart = parts.find(p => p.functionCall);
             const functionCall = functionCallPart ? functionCallPart.functionCall : undefined;
 
-            const combinedText = parts
-                .map(p => p.text || '')
-                .join('')
-                .trim();
-
             return {
-                text: combinedText,
+                parts: parts,
                 functionCall: functionCall,
                 debug: debugMode ? debugInfo : undefined
             };

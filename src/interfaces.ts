@@ -1,5 +1,5 @@
 // src/interfaces.ts
-import { ChatMessage, GeminiResult } from './geminiService';
+import { ChatMessage } from './geminiService';
 
 /**
  * Определяет структуру действия, которое может выполнить агент.
@@ -11,14 +11,20 @@ export type AgentAction = {
 };
 
 /**
+ * Конфигурация генерации для API. Позволяет добавлять любые параметры.
+ */
+export interface GenerationConfig {
+    [key: string]: any; 
+}
+
+/**
  * Конфигурация для одного пресета настроек модели.
  */
 export interface PresetConfig {
     prompt: string;
     model: string;
-    temperature?: number;
-    maxOutputTokens?: number;
     tools?: string[];
+    generationConfig?: GenerationConfig;
 }
 
 /**

@@ -74,6 +74,7 @@ export class WebviewProvider implements vscode.WebviewViewProvider {
 
     public postUserMessage(text: string) { this.webview?.postMessage({ command: 'addMessage', message: { from: 'user', text } }); }
     public postModelMessage(text: string) { this.webview?.postMessage({ command: 'addMessage', message: { from: 'model', text, isMarkdown: true } }); }
+    public postThought(text: string) { this.webview?.postMessage({ command: 'addMessage', message: { from: 'thought', text, isMarkdown: true } }); }
     public postSystemMessage(text: string, isMarkdown: boolean = false) { this.webview?.postMessage({ command: 'addMessage', message: { from: 'system', text, isMarkdown } }); }
     public postErrorMessage(text: string) { this.webview?.postMessage({ command: 'addMessage', message: { from: 'error', text } }); }
 
@@ -108,6 +109,9 @@ return `<!DOCTYPE html>
         .message.model { background-color: var(--vscode-input-background); padding: 8px; border-radius: 4px; }
         .message.system, .message.error { padding: 4px 8px; font-size: 0.9em; opacity: 0.8; border-left: 3px solid var(--vscode-editorWarning-foreground); }
         .message.error { border-left-color: var(--vscode-editorError-foreground); color: var(--vscode-editorError-foreground); }
+        .message.thought details { border: 1px solid var(--vscode-editorWidget-border); border-radius: 4px; }
+        .message.thought summary { cursor: pointer; padding: 4px 8px; background-color: var(--vscode-editorWidget-background); opacity: 0.8; }
+        .message.thought .thought-content { padding: 8px; }
         .input-area { display: flex; padding: 8px; gap: 8px; border-top: 1px solid var(--vscode-sideBar-border, var(--vscode-editorGroup-border)); align-items: flex-start; }
         vscode-text-area { flex-grow: 1; width: 100%; }
         .action-buttons { display: flex; flex-direction: column; gap: 8px; }
@@ -184,7 +188,6 @@ return `<!DOCTYPE html>
                 option.textContent = key;
                 roleSelect.appendChild(option);
             }
-            // Trigger change to populate presets for the first role
             updatePresets();
         }
 
@@ -210,16 +213,34 @@ return `<!DOCTYPE html>
         function addMessage(message) {
             const div = document.createElement('div');
             div.className = 'message ' + message.from;
-            const strong = document.createElement('strong');
-            strong.textContent = message.from.toUpperCase();
-            div.appendChild(strong);
-            const contentDiv = document.createElement('div');
-            if (message.from === 'model' || (message.from === 'system' && message.isMarkdown)) {
-                 contentDiv.innerHTML = md.render(message.text);
+            
+            let contentHtml = '';
+
+            if (message.from === 'thought') {
+                contentHtml = \`
+                    <details>
+                        <summary>Размышления модели</summary>
+                        <div class="thought-content">\${md.render(message.text)}</div>
+                    </details>
+                \`;
             } else {
-                 contentDiv.textContent = message.text;
+                const strong = document.createElement('strong');
+                strong.textContent = message.from.toUpperCase();
+                div.appendChild(strong);
+                if (message.from === 'model' || (message.from === 'system' && message.isMarkdown)) {
+                    contentHtml = md.render(message.text);
+                } else {
+                    const textNode = document.createTextNode(message.text);
+                    const contentDiv = document.createElement('div');
+                    contentDiv.appendChild(textNode);
+                    contentHtml = contentDiv.innerHTML;
+                }
             }
-            div.appendChild(contentDiv);
+            
+            const contentContainer = document.createElement('div');
+            contentContainer.innerHTML = contentHtml;
+            div.appendChild(contentContainer);
+
             chat.appendChild(div);
             chat.scrollTop = chat.scrollHeight;
         }

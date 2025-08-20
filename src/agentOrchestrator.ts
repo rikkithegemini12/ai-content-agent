@@ -8,7 +8,7 @@ import { availableTools } from './tools';
 
 interface AgentSession {
     messages: ChatMessage[];
-    preset: PresetConfig; // Храним весь пресет
+    preset: PresetConfig;
     debugMode: boolean;
     turn: number;
     pendingToolCall: any | null;
@@ -102,7 +102,6 @@ export class AgentOrchestrator {
 
     private getAvailableToolsForSession(): any {
         if (!this.currentSession || !this.currentSession.preset.tools) {
-            // Если инструменты не заданы в пресете, возвращаем все доступные
             return availableTools;
         }
 
@@ -112,7 +111,7 @@ export class AgentOrchestrator {
         );
 
         if (filteredDeclarations.length === 0) {
-            return undefined; // Gemini требует undefined, если нет инструментов
+            return undefined;
         }
 
         return { functionDeclarations: filteredDeclarations };
@@ -137,22 +136,36 @@ export class AgentOrchestrator {
             const response = await this.geminiService.generateResponse(
                 this.currentSession.preset.model,
                 this.currentSession.messages,
-                this.currentSession.preset.temperature,
-                this.currentSession.preset.maxOutputTokens,
+                this.currentSession.preset.generationConfig,
                 toolsForCall
             );
 
-            const textResponse = response.text;
+            const responseParts = response.parts;
             const functionCall = response.functionCall;
-            
-            if (textResponse) {
-                this.webviewProvider.postModelMessage(textResponse);
+
+            if (responseParts) {
+                // Добавляем все части ответа (включая мысли) в историю
+                this.currentSession.messages.push({ role: 'model', parts: responseParts });
+
+                // Отправляем части в UI для отображения
+                responseParts.forEach(part => {
+                    if (part.text) {
+                        if (part.thought) {
+                            this.webviewProvider.postThought(part.text);
+                        } else {
+                            this.webviewProvider.postModelMessage(part.text);
+                        }
+                    }
+                });
             }
 
             if (functionCall) {
                 this.webviewProvider.postSystemMessage(`Model requests to call tool: \`${functionCall.name}\`\n\`\`\`json\n${JSON.stringify(functionCall.args, null, 2)}\n\`\`\``, true);
                 
-                this.currentSession.messages.push({ role: 'model', parts: [{ functionCall }] });
+                // Убедимся, что functionCall тоже добавляется в историю, если его нет в parts
+                if (!responseParts?.some(p => p.functionCall)) {
+                    this.currentSession.messages.push({ role: 'model', parts: [{ functionCall }] });
+                }
 
                 if (this.currentSession.debugMode) {
                     this.currentSession.pendingToolCall = functionCall;
@@ -163,11 +176,11 @@ export class AgentOrchestrator {
 
                 await this.executeTool(functionCall);
 
-            } else if (textResponse) {
+            } else if (responseParts && responseParts.some(p => p.text && !p.thought)) {
                 this.webviewProvider.postSystemMessage('Task complete (model provided a final answer).');
                 this.endSession();
             
-            } else {
+            } else if (!responseParts) {
                 this.webviewProvider.postErrorMessage('Model returned an empty or invalid response. Stopping.');
                 this.endSession();
             }

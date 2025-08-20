@@ -1,28 +1,27 @@
 // src/geminiService.ts
 import * as vscode from 'vscode';
 import axios from 'axios';
+import { GenerationConfig } from './interfaces';
 
 export interface ChatMessage {
     role: 'user' | 'model' | 'system' | 'function';
-    parts: any[]; // Делаем более гибким для поддержки functionCall/functionResponse
+    parts: any[];
 }
 
 export interface GeminiResult {
-    text: string;
-    functionCall?: any; // Поле для возврата вызова функции
+    parts: any[] | null;
+    functionCall?: any;
     debug?: {
         requestPayload?: any;
         response?: any;
     };
 }
 
-// Интерфейс теперь описывает поддержку инструментов и maxOutputTokens
 export interface IGeminiService {
     generateResponse(
         modelName: string,
         messages: ChatMessage[],
-        temperature: number | undefined,
-        maxOutputTokens: number | undefined,
+        generationConfig: GenerationConfig | undefined,
         tools?: any
     ): Promise<GeminiResult>;
 }
@@ -33,7 +32,6 @@ export class GeminiService implements IGeminiService {
 
     constructor() {
         this.updateApiKey();
-
         vscode.workspace.onDidChangeConfiguration((e) => {
             if (e.affectsConfiguration('aiContextAgent.geminiApiKey')) {
                 this.updateApiKey();
@@ -49,8 +47,7 @@ export class GeminiService implements IGeminiService {
     public async generateResponse(
         modelName: string,
         messages: ChatMessage[],
-        temperature: number | undefined,
-        maxOutputTokens: number | undefined,
+        generationConfig: GenerationConfig | undefined,
         tools?: any
     ): Promise<GeminiResult> {
         if (!this.apiKey) {
@@ -63,12 +60,7 @@ export class GeminiService implements IGeminiService {
             
             const payload: any = {
                 contents: otherMessages,
-                generationConfig: {
-                    temperature: typeof temperature === 'number' ? temperature : 0.7,
-                    topP: 0.95,
-                    topK: 40,
-                    maxOutputTokens: typeof maxOutputTokens === 'number' ? maxOutputTokens : 8192, // Используем значение из пресета
-                },
+                generationConfig: generationConfig || {},
             };
 
             if (systemInstruction) {
@@ -96,19 +88,14 @@ export class GeminiService implements IGeminiService {
             if (!Array.isArray(parts) || parts.length === 0) {
                 const errorText = `Error: Model returned an unexpected or empty response format.`;
                 console.error(errorText, response.data);
-                return { text: `{"message": "${errorText}"}` };
+                return { parts: [{ text: `{"message": "${errorText}"}` }] };
             }
 
             const functionCallPart = parts.find(p => p.functionCall);
             const functionCall = functionCallPart ? functionCallPart.functionCall : undefined;
 
-            const combinedText = parts
-                .map(p => p.text || '')
-                .join('')
-                .trim();
-
             return {
-                text: combinedText,
+                parts: parts,
                 functionCall: functionCall,
                 debug: debugMode ? debugInfo : undefined
             };
