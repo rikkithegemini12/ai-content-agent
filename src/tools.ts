@@ -5,16 +5,19 @@ export const availableTools = {
   functionDeclarations: [
     {
       name: 'read_file',
-      description: 'Reads the entire content of a single file from the workspace.',
+      description: 'Reads the entire content of one or more files from the workspace.',
       parameters: {
         type: 'OBJECT',
         properties: {
-          path: {
-            type: 'STRING',
-            description: 'The relative path to the file from the workspace root.'
+          paths: {
+            type: 'ARRAY',
+            description: 'An array of relative paths to the files from the workspace root.',
+            items: {
+              type: 'STRING'
+            }
           }
         },
-        required: ['path']
+        required: ['paths']
       }
     },
     {
@@ -65,6 +68,64 @@ export const availableTools = {
           }
         },
         required: ['command']
+      }
+    },
+    {
+      name: 'insert_content',
+      description: 'Inserts a block of content into a file at a specific line number. Does not overwrite the file, but inserts the content.',
+      parameters: {
+        type: 'OBJECT',
+        properties: {
+          path: {
+            type: 'STRING',
+            description: 'The relative path to the file from the workspace root.'
+          },
+          line: {
+            type: 'NUMBER',
+            description: 'The line number to insert the content before. Use 0 to prepend to the file.'
+          },
+          content: {
+            type: 'STRING',
+            description: 'The content to insert.'
+          }
+        },
+        required: ['path', 'line', 'content']
+      }
+    },
+    {
+      name: 'search_and_replace',
+      description: 'Performs one or more search-and-replace operations in a single file.',
+      parameters: {
+        type: 'OBJECT',
+        properties: {
+          path: {
+            type: 'STRING',
+            description: 'The relative path to the file from the workspace root.'
+          },
+          operations: {
+            type: 'ARRAY',
+            description: 'An array of search-and-replace operations to perform.',
+            items: {
+              type: 'OBJECT',
+              properties: {
+                search: {
+                  type: 'STRING',
+                  description: 'The text or regex pattern to search for.'
+                },
+                replace: {
+                  type: 'STRING',
+                  description: 'The text to replace the search matches with.'
+                },
+                is_regex: {
+                  type: 'BOOLEAN',
+                  description: 'Set to true if the search parameter is a regular expression. Defaults to false.'
+                }
+              },
+              required: ['search', 'replace']
+            }
+          }
+        },
+        required: ['path', 'operations']
       }
     }
   ]

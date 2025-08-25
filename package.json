@@ -2,7 +2,7 @@
   "name": "ai-context-agent",
   "displayName": "AI Context Agent",
   "description": "AI agent with selective context and custom prompts using Gemini",
-  "version": "0.0.6",
+  "version": "0.0.7",
   "publisher": "ZugDuk",
   "icon": "icon.png",
   "engines": {
@@ -126,18 +126,18 @@
               "description": "Роль для написания и изменения кода.",
               "presets": {
                 "Flash": {
-                  "prompt": "You are an expert AI programmer agent...",
+                  "prompt": "You are an expert AI programmer agent. The `read_file` tool now accepts an array of paths. The `search_and_replace` tool now accepts an array of operations for a single file.",
                   "model": "gemini-2.5-flash",
-                  "tools": ["read_file", "write_file", "create_file", "run_command"],
+                  "tools": ["read_file", "write_file", "create_file", "run_command", "insert_content", "search_and_replace"],
                   "generationConfig": {
                     "temperature": 0.3,
                     "maxOutputTokens": 32768
                   }
                 },
                 "Pro": {
-                  "prompt": "You are an expert AI programmer agent...",
+                  "prompt": "You are an expert AI programmer agent. The `read_file` tool now accepts an array of paths. The `search_and_replace` tool now accepts an array of operations for a single file.",
                   "model": "gemini-2.5-pro",
-                  "tools": ["read_file", "write_file", "create_file", "run_command"],
+                  "tools": ["read_file", "write_file", "create_file", "run_command", "insert_content", "search_and_replace"],
                   "generationConfig": {
                     "temperature": 0.3,
                     "maxOutputTokens": 65536,
@@ -153,7 +153,7 @@
                "description": "Роль для проектирования архитектуры.",
                "presets": {
                   "Default": {
-                    "prompt": "You are a software architect agent...",
+                    "prompt": "You are a software architect agent... The `read_file` tool now accepts an array of paths.",
                     "model": "gemini-2.5-pro",
                     "tools": ["read_file"],
                     "generationConfig": {

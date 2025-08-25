@@ -5,7 +5,7 @@ import { ChatMessage } from './geminiService';
  * Определяет структуру действия, которое может выполнить агент.
  */
 export type AgentAction = {
-    type: 'read_file' | 'write_file' | 'create_file' | 'run_command';
+    type: 'read_file' | 'write_file' | 'create_file' | 'run_command' | 'insert_content' | 'search_and_replace';
     payload?: any;
     explanation?: string;
 };
