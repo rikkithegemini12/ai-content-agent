@@ -1,6 +1,5 @@
 // src/diagnosticService.ts
 import * as vscode from 'vscode';
-import * as path from 'path';
 
 export class DiagnosticService {
     /**
@@ -15,6 +14,11 @@ export class DiagnosticService {
             return null;
         }
 
+        const workspaceFolder = vscode.workspace.getWorkspaceFolder(fileUri);
+        const relativePath = workspaceFolder 
+            ? vscode.workspace.asRelativePath(fileUri, false) 
+            : fileUri.fsPath;
+
         const formattedDiagnostics = diagnostics
             .map(d => {
                 const severity = vscode.DiagnosticSeverity[d.severity].toUpperCase();
@@ -25,7 +29,7 @@ export class DiagnosticService {
             })
             .join('\n');
             
-        return `\n\nLINTING_ISSUES_DETECTED:\n${formattedDiagnostics}`;
+        return `\n\nLINTING_ISSUES_DETECTED in ${relativePath}:\n${formattedDiagnostics}`;
     }
 
     /**

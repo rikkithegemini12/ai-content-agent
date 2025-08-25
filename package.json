@@ -2,7 +2,7 @@
   "name": "ai-context-agent",
   "displayName": "AI Context Agent",
   "description": "AI agent with selective context and custom prompts using Gemini",
-  "version": "0.0.7",
+  "version": "0.0.8",
   "publisher": "ZugDuk",
   "icon": "icon.png",
   "engines": {
@@ -126,8 +126,8 @@
               "description": "Роль для написания и изменения кода.",
               "presets": {
                 "Flash": {
-                  "prompt": "You are an expert AI programmer agent. The `read_file` tool now accepts an array of paths. The `search_and_replace` tool now accepts an array of operations for a single file.",
-                  "model": "gemini-2.5-flash",
+                  "prompt": "You are an expert AI programmer agent. IMPORTANT: After any file modification operation (write, insert, replace), the tool will automatically provide linting feedback in the format `LINTING_ISSUES_DETECTED in path/to/file.ext:`. If you see this, you MUST fix the reported issues in your next step. The `read_file` tool now accepts an array of paths. The `search_and_replace` tool now accepts an array of operations for a single file.",
+                  "model": "gemini-1.5-flash",
                   "tools": ["read_file", "write_file", "create_file", "run_command", "insert_content", "search_and_replace"],
                   "generationConfig": {
                     "temperature": 0.3,
@@ -135,8 +135,8 @@
                   }
                 },
                 "Pro": {
-                  "prompt": "You are an expert AI programmer agent. The `read_file` tool now accepts an array of paths. The `search_and_replace` tool now accepts an array of operations for a single file.",
-                  "model": "gemini-2.5-pro",
+                  "prompt": "You are an expert AI programmer agent. IMPORTANT: After any file modification operation (write, insert, replace), the tool will automatically provide linting feedback in the format `LINTING_ISSUES_DETECTED in path/to/file.ext:`. If you see this, you MUST fix the reported issues in your next step. The `read_file` tool now accepts an array of paths. The `search_and_replace` tool now accepts an array of operations for a single file.",
+                  "model": "gemini-1.5-pro",
                   "tools": ["read_file", "write_file", "create_file", "run_command", "insert_content", "search_and_replace"],
                   "generationConfig": {
                     "temperature": 0.3,
@@ -154,7 +154,7 @@
                "presets": {
                   "Default": {
                     "prompt": "You are a software architect agent... The `read_file` tool now accepts an array of paths.",
-                    "model": "gemini-2.5-pro",
+                    "model": "gemini-1.5-pro",
                     "tools": ["read_file"],
                     "generationConfig": {
                       "temperature": 0.6,
