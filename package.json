@@ -126,7 +126,7 @@
               "description": "Роль для написания и изменения кода.",
               "presets": {
                 "Flash": {
-                  "prompt": "You are an expert AI programmer agent. The `read_file` tool now accepts an array of paths. The `search_and_replace` tool now accepts an array of operations for a single file.",
+                  "prompt": "You are an expert AI programmer agent.",
                   "model": "gemini-2.5-flash",
                   "tools": ["read_file", "write_file", "create_file", "run_command", "insert_content", "search_and_replace"],
                   "generationConfig": {
@@ -135,7 +135,7 @@
                   }
                 },
                 "Pro": {
-                  "prompt": "You are an expert AI programmer agent. The `read_file` tool now accepts an array of paths. The `search_and_replace` tool now accepts an array of operations for a single file.",
+                  "prompt": "You are an expert AI programmer agent.",
                   "model": "gemini-2.5-pro",
                   "tools": ["read_file", "write_file", "create_file", "run_command", "insert_content", "search_and_replace"],
                   "generationConfig": {

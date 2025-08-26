@@ -1,6 +1,5 @@
 // `src/tools.ts`
 
-// Экспортируем константу, чтобы ее можно было импортировать в других файлах
 export const availableTools = {
   functionDeclarations: [
     {
@@ -22,7 +21,7 @@ export const availableTools = {
     },
     {
       name: 'write_file',
-      description: 'Writes or overwrites content to a specific file in the workspace.',
+      description: 'Writes or overwrites content to a specific file in the workspace. Creates directories if they do not exist.',
       parameters: {
         type: 'OBJECT',
         properties: {
@@ -32,7 +31,7 @@ export const availableTools = {
           },
           content: {
             type: 'STRING',
-            description: 'The new content to write to the file.'
+            description: 'The new FULL content to write to the file.'
           }
         },
         required: ['path', 'content']
@@ -64,7 +63,7 @@ export const availableTools = {
         properties: {
           command: {
             type: 'STRING',
-            description: 'The command to execute (e.g., "npm install", "ls -F").'
+            description: 'The command to execute (e.g., "npm install", "ls -F" or "cd subdir && npm install").'
           }
         },
         required: ['command']
