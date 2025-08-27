@@ -21,7 +21,7 @@ export const availableTools = {
     },
     {
       name: 'write_file',
-      description: 'Writes or overwrites content to a specific file in the workspace. Creates directories if they do not exist.',
+      description: 'Creates a new file or overwrites an existing file with the specified content. Creates parent directories if they do not exist.',
       parameters: {
         type: 'OBJECT',
         properties: {
@@ -37,24 +37,7 @@ export const availableTools = {
         required: ['path', 'content']
       }
     },
-    {
-        name: 'create_file',
-        description: 'Creates a new file with specified content. Fails if the file already exists. Creates directories if they do not exist.',
-        parameters: {
-          type: 'OBJECT',
-          properties: {
-            path: {
-              type: 'STRING',
-              description: 'The relative path for the new file.'
-            },
-            content: {
-              type: 'STRING',
-              description: 'The initial content for the new file.'
-            }
-          },
-          required: ['path', 'content']
-        }
-      },
+    
     {
       name: 'run_command',
       description: 'Executes a shell command in the current directory. Use it for tasks like installing dependencies, running tests, or listing files.',
@@ -63,7 +46,7 @@ export const availableTools = {
         properties: {
           command: {
             type: 'STRING',
-            description: 'The command to execute (e.g., "npm install", "ls -F" or "cd subdir && npm install").'
+            description: 'The command to execute (e.g., mkdir, "npm install", "ls -F" or "cd subdir && npm install").'
           }
         },
         required: ['command']

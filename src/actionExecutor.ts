@@ -33,12 +33,7 @@ export class ActionExecutor implements IActionExecutor {
                 if (!filePathForDiagnostics) return "ERROR: 'path' is required for write_file.";
                 result = await this.executeFileOperation('write', filePathForDiagnostics, action.payload?.content);
                 break;
-            case 'create_file':
-                filePathForDiagnostics = action.payload?.path;
-                if (!filePathForDiagnostics) return "ERROR: 'path' is required for create_file.";
-                console.log('--- ACTION EXECUTOR: Matched "create_file" case ---');
-                result = await this.executeFileOperation('create', filePathForDiagnostics, action.payload?.content);
-                break;
+            
             case 'run_command':
                 result = await this.executeCommand(action.payload?.command, action.payload?.cwd);
                 break;
@@ -103,7 +98,7 @@ export class ActionExecutor implements IActionExecutor {
     }
 
 
-    private async executeFileOperation(operation: 'read' | 'write' | 'create', filePath: string, content?: string): Promise<string> {
+    private async executeFileOperation(operation: 'read' | 'write', filePath: string, content?: string): Promise<string> {
         console.log(`--- FILE OPERATION: Starting '${operation}' for path '${filePath}' ---`);
         try {
             const workspaceRoot = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
@@ -123,14 +118,13 @@ export class ActionExecutor implements IActionExecutor {
                     // Формат вывода немного изменен для ясности при чтении нескольких файлов
                     return `--- File: ${filePath} ---\n${readContent}`;
                 case 'write':
-                case 'create':
                     if (typeof content !== 'string') {
-                        throw new Error('Content is required for write/create operations');
+                        throw new Error('Content is required for write operations');
                     }
                     await fs.mkdir(path.dirname(absolutePath), { recursive: true });
                     await fs.writeFile(absolutePath, content, 'utf-8');
                     vscode.commands.executeCommand('aiContextAgent.refreshFiles');
-                    return `${operation === 'create' ? 'CREATE_SUCCESS' : 'WRITE_SUCCESS'}:${filePath}`;
+                    return `WRITE_SUCCESS:${filePath}`;
                 default:
                     throw new Error(`Unknown operation: ${operation}`);
             }

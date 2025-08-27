@@ -120,7 +120,7 @@ export class AgentOrchestrator {
     private async runNextStep(): Promise<void> {
         if (!this.currentSession) return;
 
-        const MAX_TURNS = 15;
+        const MAX_TURNS = 999;                        // Пока не ограничиваем
         if (this.currentSession.turn >= MAX_TURNS) {
             this.webviewProvider.postErrorMessage('Agent reached maximum turn limit.');
             this.endSession();
