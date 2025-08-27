@@ -7,6 +7,7 @@ import { WebviewProvider } from './webviewProvider';
 import { ActionExecutor } from './actionExecutor';
 import { PromptBuilderService } from './promptBuilderService';
 import { AgentOrchestrator } from './agentOrchestrator';
+import { ChatSessionManager } from './chatSessionManager'; // Импортируем менеджер сессий
 
 export function activate(context: vscode.ExtensionContext) {
     const workspaceFolders = vscode.workspace.workspaceFolders;
@@ -17,27 +18,33 @@ export function activate(context: vscode.ExtensionContext) {
     const workspaceRoot = workspaceFolders[0].uri.fsPath;
 
     // --- Инициализация сервисов ---
+    
+    // 1. Создаем менеджер сессий, который будет хранить историю чатов
+    const sessionManager = new ChatSessionManager(context.workspaceState);
+
     const fileTreeProvider = new FileTreeProvider(workspaceRoot);
     const promptBuilder = new PromptBuilderService();
     let geminiService: IGeminiService = new GeminiService(); // Начальный сервис API
 
-    // Создаем WebviewProvider. Теперь он зависит только от контекста.
+    // 2. Создаем WebviewProvider.
     const webviewProvider = new WebviewProvider(context);
     
-    // ActionExecutor зависит от WebviewProvider для отправки сообщений в UI.
+    // 3. ActionExecutor зависит от WebviewProvider для отправки сообщений в UI.
     const actionExecutor = new ActionExecutor(webviewProvider);
 
-    // Создаем главный оркестратор со всеми зависимостями.
+    // 4. Создаем главный оркестратор со всеми зависимостями, включая новый менеджер сессий.
     const orchestrator = new AgentOrchestrator(
         promptBuilder,
         geminiService,
         fileTreeProvider,
         actionExecutor,
-        webviewProvider
+        webviewProvider,
+        sessionManager // Передаем менеджер сессий
     );
 
-    // Передаем оркестратор в webview, чтобы webview мог делегировать ему команды.
+    // 5. Передаем оркестратор и менеджер сессий в webview.
     webviewProvider.setOrchestrator(orchestrator);
+    webviewProvider.setSessionManager(sessionManager);
 
     // --- Логика обновления сервиса API ---
     const updateGeminiService = () => {

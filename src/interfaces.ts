@@ -73,3 +73,30 @@ export interface IOrchestrator {
     ): Promise<void>;
     continueSession(): Promise<void>;
 }
+
+// ============== НОВЫЕ ИНТЕРФЕЙСЫ ДЛЯ ИСТОРИИ ЧАТОВ ==============
+
+/**
+ * Представляет одну полную сессию чата.
+ */
+export interface ChatSession {
+    id: string; // Уникальный идентификатор сессии (например, timestamp)
+    title: string; // Заголовок чата (например, первые 20 слов первого сообщения)
+    messages: ChatMessage[]; // Вся история сообщений в этом чате
+    createdAt: string; // Дата создания в формате ISO
+    // Дополнительные метаданные, если нужно
+    roleKey?: string;
+    presetKey?: string;
+    debugMode?: boolean;
+}
+
+/**
+ * Интерфейс для менеджера, который управляет хранилищем сессий.
+ */
+export interface IHistoryManager {
+    getAllSessions(): Promise<ChatSession[]>;
+    getSession(sessionId: string): Promise<ChatSession | undefined>;
+    createSession(firstMessage: ChatMessage): Promise<ChatSession>;
+    updateSession(session: ChatSession): Promise<void>;
+    deleteSession(sessionId: string): Promise<void>;
+}
