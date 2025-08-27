@@ -86,7 +86,7 @@ export const availableTools = {
           },
           operations: {
             type: 'ARRAY',
-            description: 'An array of search-and-replace operations to perform.',
+            description: 'An array of search-and-replace operations. Each operation MUST be a JSON object with \'search\' and \'replace\' keys. Example: [{"search": "old_text", "replace": "new_text"}]',
             items: {
               type: 'OBJECT',
               properties: {

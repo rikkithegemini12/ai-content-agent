@@ -80,8 +80,22 @@ export class GeminiCliService implements IGeminiService {
         try {
             const response = await this.callEndpoint("generateContent", payload, "json");
             
-            const content = response.data?.response?.candidates?.[0]?.content;
+            const candidate = response.data?.response?.candidates?.[0];
+            const content = candidate?.content;
             const parts = content?.parts;
+            const finishReason = candidate?.finishReason;
+            const finishMessage = candidate?.finishMessage || '';
+
+            if ((!Array.isArray(parts) || parts.length === 0) && finishReason) {
+                let errorText = `Error: Model returned an unexpected response. Finish reason: ${finishReason}.`;
+                if (finishReason === 'MALFORMED_FUNCTION_CALL' && finishMessage) {
+                    errorText = `Error: The model attempted to call a function with an invalid format.\nDetails: ${finishMessage}`;
+                } else if (finishMessage) {
+                    errorText += `\nDetails: ${finishMessage}`;
+                }
+                console.error(errorText, response.data);
+                return { parts: [{ text: `{"message": "${errorText}"}` }] };
+            }
             const debugInfo = { requestPayload: payload, response: response.data };
             const debugMode = vscode.workspace.getConfiguration('aiContextAgent').get<boolean>('debugMode', true);
 
