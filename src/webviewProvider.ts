@@ -27,7 +27,6 @@ export class WebviewProvider implements vscode.WebviewViewProvider {
         this.sessionManager = sessionManager;
     }
 
-    // Новый метод для установки активного чата и отправки его данных в UI
     public setActiveChat(session: ChatSession | null) {
         this.activeSessionId = session ? session.id : null;
         this.webview?.postMessage({ command: 'setActiveChat', session });
@@ -57,31 +56,28 @@ export class WebviewProvider implements vscode.WebviewViewProvider {
                         await this.sendInitialState();
                         break;
                     case 'sendMessage':
-                        // Вызываем новый метод оркестратора
                         await this.orchestrator.processUserRequest(message.text, message.selectedRole, message.selectedPreset, message.debugMode, this.activeSessionId);
                         break;
                     case 'continue':
-                        // Передаем ID активной сессии
                         if (this.activeSessionId) {
                             await this.orchestrator.continueSession(this.activeSessionId);
                         }
                         break;
                     case 'newChat':
-                        this.activeSessionId = null;
-                        this.webview?.postMessage({ command: 'clear' });
-                        this.webview?.postMessage({ command: 'setActiveChat', session: null });
+                        this.setActiveChat(null);
+                        this.webview?.postMessage({ command: 'switchToView', view: 'chat' });
                         break;
                     case 'switchChat':
                         const session = await this.sessionManager.getSession(message.sessionId);
                         if(session) {
                             this.setActiveChat(session);
                         }
+                        this.webview?.postMessage({ command: 'switchToView', view: 'chat' });
                         break;
                      case 'deleteChat':
                         await this.sessionManager.deleteSession(message.sessionId);
                         if (this.activeSessionId === message.sessionId) {
-                            this.activeSessionId = null;
-                            this.webview?.postMessage({ command: 'clear' });
+                           this.setActiveChat(null);
                         }
                         await this.sendChatHistory();
                         break;
@@ -131,6 +127,8 @@ export class WebviewProvider implements vscode.WebviewViewProvider {
         const nonce = getNonce();
         const toolkitUri = webview.asWebviewUri(vscode.Uri.joinPath(extensionUri, 'node_modules', '@vscode', 'webview-ui-toolkit', 'dist', 'toolkit.js'));
         const markdownItUri = webview.asWebviewUri(vscode.Uri.joinPath(extensionUri, 'media', 'markdown-it.min.js'));
+        const codiconsUri = webview.asWebviewUri(vscode.Uri.joinPath(this.context.extensionUri, 'node_modules', '@vscode/codicons', 'dist', 'codicon.css'));
+
 
 return `<!DOCTYPE html>
 <html lang="en">
@@ -140,29 +138,36 @@ return `<!DOCTYPE html>
     <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${webview.cspSource} 'unsafe-inline'; script-src 'nonce-${nonce}'; font-src ${webview.cspSource};">
     <script type="module" nonce="${nonce}" src="${toolkitUri}"></script>
     <script nonce="${nonce}" src="${markdownItUri}"></script>
+    <link href="${codiconsUri}" rel="stylesheet" />
     <title>AI Context Agent</title>
     <style>
-        :root {
-            --history-item-actions-display: none;
-        }
         body, html { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; color: var(--vscode-editor-foreground); background-color: var(--vscode-editor-background); font-family: var(--vscode-font-family); }
-        .main-layout { display: flex; height: 100vh; }
-        .sidebar { width: 200px; min-width: 150px; border-right: 1px solid var(--vscode-sideBar-border, var(--vscode-editorGroup-border)); display: flex; flex-direction: column; }
-        .sidebar-header { padding: 8px; display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid var(--vscode-sideBar-border, var(--vscode-editorGroup-border)); }
-        .sidebar-header h3 { margin: 0; font-size: 1em; }
-        .history-list { flex-grow: 1; overflow-y: auto; padding: 4px 0; }
-        .history-item { display: flex; justify-content: space-between; align-items: center; padding: 8px 12px; cursor: pointer; border-bottom: 1px solid var(--vscode-divider-background); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-        .history-item:hover { background-color: var(--vscode-list-hoverBackground); }
-        .history-item.active { background-color: var(--vscode-list-activeSelectionBackground); font-weight: bold; }
-        .history-item-title { flex-grow: 1; overflow: hidden; text-overflow: ellipsis; }
-        .history-item-actions { display: var(--history-item-actions-display); }
-        .history-item:hover .history-item-actions { display: block; }
+        .root-container { display: flex; flex-direction: column; height: 100vh; }
         
-        .container { display: flex; flex-direction: column; flex-grow: 1; }
-        .header { display: flex; gap: 8px; padding: 8px; align-items: center; border-bottom: 1px solid var(--vscode-sideBar-border, var(--vscode-editorGroup-border)); }
-        .header vscode-dropdown { min-width: 120px; }
-        .header .controls { margin-left: auto; display: flex; gap: 8px; align-items: center; }
-        .chat-container { flex-grow: 1; overflow-y: auto; padding: 8px; }
+        .title-bar { display: flex; padding: 4px 8px; align-items: center; border-bottom: 1px solid var(--vscode-sideBar-border, var(--vscode-editorGroup-border)); }
+        .title-bar h3 { margin: 0; font-size: 1em; flex-grow: 1; }
+        .title-bar-actions { display: flex; gap: 4px; }
+
+        .view { display: none; flex-direction: column; flex-grow: 1; min-height: 0; }
+        .view.active { display: flex; }
+
+        /* Chat View */
+        #chat-view .header { display: flex; gap: 8px; padding: 8px; align-items: center; border-bottom: 1px solid var(--vscode-sideBar-border, var(--vscode-editorGroup-border)); }
+        #chat-view .header vscode-dropdown { min-width: 120px; }
+        #chat-view .header .controls { margin-left: auto; display: flex; gap: 8px; align-items: center; }
+        #chat-view .chat-container { flex-grow: 1; overflow-y: auto; padding: 8px; }
+        #chat-view .input-area { display: flex; padding: 8px; gap: 8px; border-top: 1px solid var(--vscode-sideBar-border, var(--vscode-editorGroup-border)); align-items: flex-start; }
+        
+        /* History View */
+        #history-view { padding: 8px; overflow-y: auto; }
+        .history-item { display: flex; justify-content: space-between; align-items: center; padding: 8px 12px; cursor: pointer; border-radius: 4px; margin-bottom: 4px; }
+        .history-item:hover { background-color: var(--vscode-list-hoverBackground); }
+        .history-item-title { flex-grow: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .history-item-date { font-size: 0.8em; opacity: 0.7; margin-left: 16px; }
+        .history-item-actions { display: none; }
+        .history-item:hover .history-item-actions { display: block; }
+
+        /* Common message styles */
         .message { margin-bottom: 12px; white-space: pre-wrap; word-wrap: break-word; }
         .message strong { display: block; margin-bottom: 4px; font-size: 0.8em; opacity: 0.8; }
         .message.user { background-color: var(--vscode-list-activeSelectionBackground); padding: 8px; border-radius: 4px; }
@@ -172,7 +177,7 @@ return `<!DOCTYPE html>
         .message.thought details { border: 1px solid var(--vscode-editorWidget-border); border-radius: 4px; }
         .message.thought summary { cursor: pointer; padding: 4px 8px; background-color: var(--vscode-editorWidget-background); opacity: 0.8; }
         .message.thought .thought-content { padding: 8px; }
-        .input-area { display: flex; padding: 8px; gap: 8px; border-top: 1px solid var(--vscode-sideBar-border, var(--vscode-editorGroup-border)); align-items: flex-start; }
+
         vscode-text-area { flex-grow: 1; width: 100%; }
         .action-buttons { display: flex; flex-direction: column; gap: 8px; }
         .hidden { display: none; }
@@ -182,17 +187,17 @@ return `<!DOCTYPE html>
     </style>
 </head>
 <body>
-    <div class="main-layout">
-        <div class="sidebar">
-            <div class="sidebar-header">
-                <h3>History</h3>
-                <vscode-button id="newChatBtn" appearance="icon" title="New Chat">
-                    <span class="codicon codicon-add"></span>
-                </vscode-button>
+    <div class="root-container">
+        <div class="title-bar">
+            <h3>AI Context Agent</h3>
+            <div class="title-bar-actions">
+                <vscode-button id="newChatBtn" appearance="icon" title="New Chat"><span class="codicon codicon-add"></span></vscode-button>
+                <vscode-button id="historyBtn" appearance="icon" title="History"><span class="codicon codicon-history"></span></vscode-button>
             </div>
-            <div class="history-list" id="historyList"></div>
         </div>
-        <div class="container">
+
+        <!-- Chat View -->
+        <div id="chat-view" class="view active">
             <div class="header">
                 <vscode-dropdown id="roleSelect"></vscode-dropdown>
                 <vscode-dropdown id="presetSelect"></vscode-dropdown>
@@ -209,6 +214,11 @@ return `<!DOCTYPE html>
                 </div>
             </div>
         </div>
+
+        <!-- History View -->
+        <div id="history-view" class="view">
+            <!-- History items will be rendered here by JS -->
+        </div>
     </div>
 
     <script nonce="${nonce}">
@@ -219,7 +229,10 @@ return `<!DOCTYPE html>
         let activeSessionId = null;
         window.chatSessions = [];
 
-        const chat = document.getElementById('chat');
+        // Element refs
+        const chatView = document.getElementById('chat-view');
+        const historyView = document.getElementById('history-view');
+        const chatContainer = document.getElementById('chat');
         const roleSelect = document.getElementById('roleSelect');
         const presetSelect = document.getElementById('presetSelect');
         const debugToggle = document.getElementById('debugToggle');
@@ -227,8 +240,9 @@ return `<!DOCTYPE html>
         const sendBtn = document.getElementById('sendBtn');
         const continueBtn = document.getElementById('continueBtn');
         const newChatBtn = document.getElementById('newChatBtn');
-        const historyList = document.getElementById('historyList');
+        const historyBtn = document.getElementById('historyBtn');
 
+        // Event Listeners
         window.addEventListener('message', event => {
             const msg = event.data;
             switch(msg.command) {
@@ -237,56 +251,79 @@ return `<!DOCTYPE html>
                     populateRoles(rolesData);
                     debugToggle.checked = msg.debugMode;
                     break;
-                case 'addMessage':
-                    addMessage(msg.message);
-                    break;
-                case 'updateState':
-                    updateUI(msg.state);
-                    break;
-                case 'clear':
-                    chat.innerHTML = '';
-                    break;
-                case 'updateHistory':
-                    renderHistory(msg.sessions);
-                    break;
-                case 'setActiveChat':
-                    handleSetActiveChat(msg.session);
-                    break;
+                case 'addMessage': addMessage(msg.message); break;
+                case 'updateState': updateUI(msg.state); break;
+                case 'updateHistory': renderHistory(msg.sessions); break;
+                case 'setActiveChat': handleSetActiveChat(msg.session); break;
+                case 'switchToView': switchToView(msg.view); break;
+            }
+        });
+        
+        newChatBtn.addEventListener('click', () => vscode.postMessage({ command: 'newChat' }));
+        historyBtn.addEventListener('click', () => switchToView('history'));
+        sendBtn.addEventListener('click', sendMessage);
+        continueBtn.addEventListener('click', () => vscode.postMessage({ command: 'continue' }));
+        debugToggle.addEventListener('change', () => vscode.postMessage({ command: 'updateDebugMode', value: debugToggle.checked }));
+        roleSelect.addEventListener('change', updatePresets);
+        userInput.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter' && !e.shiftKey) {
+                e.preventDefault();
+                if (!continueBtn.classList.contains('hidden')) {
+                    continueBtn.click();
+                } else {
+                    sendMessage();
+                }
             }
         });
 
+        // Functions
+        function switchToView(viewName) {
+            if (viewName === 'history') {
+                chatView.classList.remove('active');
+                historyView.classList.add('active');
+            } else {
+                historyView.classList.remove('active');
+                chatView.classList.add('active');
+            }
+        }
+
         function handleSetActiveChat(session) {
-            chat.innerHTML = '';
+            chatContainer.innerHTML = '';
             if (session) {
                 activeSessionId = session.id;
                 session.messages.forEach(addMessage);
+                // Update role/preset dropdowns to match session
+                if(session.roleKey) roleSelect.value = session.roleKey;
+                updatePresets();
+                if(session.presetKey) presetSelect.value = session.presetKey;
             } else {
                 activeSessionId = null;
             }
-            renderHistory(); // Re-render to update active state
         }
         
         function renderHistory(sessions) {
-            if (sessions) {
-                window.chatSessions = sessions;
-            }
+            if (sessions) window.chatSessions = sessions;
             const currentSessions = window.chatSessions || [];
-            historyList.innerHTML = '';
+            historyView.innerHTML = ''; // Clear previous list
+            if (currentSessions.length === 0) {
+                historyView.innerHTML = '<p>No chat history yet.</p>';
+                return;
+            }
             currentSessions.forEach(session => {
                 const item = document.createElement('div');
                 item.className = 'history-item';
                 item.dataset.sessionId = session.id;
-
-                const title = document.createElement('span');
+                
+                const title = document.createElement('div');
                 title.className = 'history-item-title';
                 title.textContent = session.title;
-                title.addEventListener('click', () => {
-                    vscode.postMessage({ command: 'switchChat', sessionId: session.id });
-                });
+                
+                const date = document.createElement('div');
+                date.className = 'history-item-date';
+                date.textContent = new Date(session.createdAt).toLocaleDateString();
 
                 const actions = document.createElement('div');
                 actions.className = 'history-item-actions';
-                
                 const deleteBtn = document.createElement('vscode-button');
                 deleteBtn.setAttribute('appearance', 'icon');
                 deleteBtn.setAttribute('title', 'Delete Chat');
@@ -295,16 +332,14 @@ return `<!DOCTYPE html>
                     e.stopPropagation();
                     vscode.postMessage({ command: 'deleteChat', sessionId: session.id });
                 });
-
                 actions.appendChild(deleteBtn);
+
                 item.appendChild(title);
+                item.appendChild(date);
                 item.appendChild(actions);
 
-                if (session.id === activeSessionId) {
-                    item.classList.add('active');
-                }
-                
-                historyList.appendChild(item);
+                item.addEventListener('click', () => vscode.postMessage({ command: 'switchChat', sessionId: session.id }));
+                historyView.appendChild(item);
             });
         }
 
@@ -327,7 +362,6 @@ return `<!DOCTYPE html>
             const selectedRoleKey = roleSelect.value;
             const role = rolesData[selectedRoleKey];
             presetSelect.innerHTML = '';
-
             if (role && role.presets) {
                 for (const key in role.presets) {
                     const option = document.createElement('vscode-option');
@@ -339,15 +373,11 @@ return `<!DOCTYPE html>
                  presetSelect.innerHTML = '<vscode-option value="">(no presets)</vscode-option>';
             }
         }
-        
-        roleSelect.addEventListener('change', updatePresets);
 
         function addMessage(message) {
             const div = document.createElement('div');
-            // У message из истории может не быть from, но есть role
             const from = message.from || message.role;
             div.className = 'message ' + from;
-            
             let contentHtml = '';
             const textContent = message.text || (message.parts && message.parts[0].text) || '';
 
@@ -357,36 +387,28 @@ return `<!DOCTYPE html>
                 const strong = document.createElement('strong');
                 strong.textContent = from.toUpperCase();
                 div.appendChild(strong);
-                if (from === 'model' || (from === 'system' && message.isMarkdown)) {
-                    contentHtml = md.render(textContent);
-                } else {
-                    const textNode = document.createTextNode(textContent);
-                    const contentDiv = document.createElement('div');
-                    contentDiv.appendChild(textNode);
-                    contentHtml = contentDiv.innerHTML;
-                }
+                contentHtml = (from === 'model' || (from === 'system' && message.isMarkdown)) 
+                    ? md.render(textContent) 
+                    : textContent.replace(/</g, "<").replace(/>/g, ">");
             }
             
             const contentContainer = document.createElement('div');
             contentContainer.innerHTML = contentHtml;
             div.appendChild(contentContainer);
-
-            chat.appendChild(div);
-            chat.scrollTop = chat.scrollHeight;
+            chatContainer.appendChild(div);
+            chatContainer.scrollTop = chatContainer.scrollHeight;
         }
 
         function updateUI(state) {
             const isBusy = state.isBusy;
             const showContinue = state.showContinueButton;
-
             sendBtn.disabled = isBusy;
             userInput.disabled = isBusy;
-            
             sendBtn.classList.toggle('hidden', showContinue);
             continueBtn.classList.toggle('hidden', !showContinue);
         }
-
-        sendBtn.addEventListener('click', () => {
+        
+        function sendMessage() {
             const text = userInput.value.trim();
             if (!text || !roleSelect.value || !presetSelect.value) return;
             vscode.postMessage({
@@ -397,31 +419,9 @@ return `<!DOCTYPE html>
                 debugMode: debugToggle.checked
             });
             userInput.value = '';
-        });
-        
-        newChatBtn.addEventListener('click', () => {
-            vscode.postMessage({ command: 'newChat' });
-        });
+        }
 
-        continueBtn.addEventListener('click', () => {
-            vscode.postMessage({ command: 'continue' });
-        });
-        
-        debugToggle.addEventListener('change', () => {
-            vscode.postMessage({ command: 'updateDebugMode', value: debugToggle.checked });
-        });
-
-        userInput.addEventListener('keydown', (e) => {
-            if (e.key === 'Enter' && !e.shiftKey) {
-                e.preventDefault();
-                if (!continueBtn.classList.contains('hidden')) {
-                    continueBtn.click();
-                } else {
-                    sendBtn.click();
-                }
-            }
-        });
-        
+        // Initial load
         vscode.postMessage({ command: 'getInitialState' });
     </script>
 </body>
