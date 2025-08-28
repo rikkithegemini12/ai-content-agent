@@ -39,6 +39,7 @@ export class AgentOrchestrator {
 
         try {
             let session: ChatSession;
+            let isFirstTurn: boolean;
 
             const userMessage: ChatMessage = {
                 role: 'user',
@@ -48,14 +49,13 @@ export class AgentOrchestrator {
             if (!sessionId) {
                 // Создаем новую сессию, если ID не предоставлен
                 this.webviewProvider.postSystemMessage(`Creating new chat session...`);
-                // Сначала создаем временное сообщение для заголовка
-                const tempFirstMessage = { role: 'user', parts: [{ text: userRequest }] } as ChatMessage;
-                session = await this.sessionManager.createSession(tempFirstMessage);
+                session = await this.sessionManager.createSession(userMessage);
                 
                 // Сохраняем метаданные в сессии
                 session.roleKey = roleKey;
                 session.presetKey = presetKey;
                 session.debugMode = debugMode;
+                isFirstTurn = true;
                 
             } else {
                 // Загружаем существующую сессию и добавляем новое сообщение
@@ -65,12 +65,13 @@ export class AgentOrchestrator {
                 }
                 session = existingSession;
                 session.messages.push(userMessage);
+                isFirstTurn = false;
             }
             
             // Важно: передаем ID сессии в UI, чтобы он знал, с каким чатом мы работаем
             this.webviewProvider.setActiveChat(session);
 
-            await this.runNextStep(session.id, true); // true, потому что это первый шаг для нового запроса
+            await this.runNextStep(session.id, isFirstTurn);
 
         } catch (error: any) {
             this.handleError(error);
