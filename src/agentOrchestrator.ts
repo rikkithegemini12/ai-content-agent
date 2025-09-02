@@ -187,7 +187,6 @@ export class AgentOrchestrator {
 
             const responseParts = response.parts;
             const functionCall = response.functionCall;
-            const toolCallError = response.toolCallError;
             
             // Добавляем ответ модели в историю
             if (responseParts) {
@@ -205,43 +204,21 @@ export class AgentOrchestrator {
                 }
             });
 
-            if (toolCallError) {
-                // The model made a syntax error trying to call a tool.
-                // We need to report this back to the model so it can fix itself.
-                this.webviewProvider.postErrorMessage(toolCallError);
-
-                // Add a "function response" with the error details
-                session.messages.push({
-                    role: 'function',
-                    parts: [{
-                        functionResponse: {
-                            name: 'tool_code', // Generic name since we don't know what it tried to call
-                            response: {
-                                error: toolCallError
-                            }
-                        }
-                    }]
-                });
-
-                await this.sessionManager.updateSession(session);
-                // Immediately continue to the next step to let the model retry.
-                await this.runNextStep(session.id);
-
-            } else if (functionCall) {
+            if (functionCall) {
                 this.webviewProvider.postSystemMessage(`Model requests to call tool: \`${functionCall.name}\`\n\`\`\`json\n${JSON.stringify(functionCall.args, null, 2)}\n\`\`\``, true);
 
                 if (session.debugMode) {
                     this.webviewProvider.postSystemMessage("**PAUSED**: Press 'Continue' to execute the action.", true);
                     this.webviewProvider.updateUIState({ isBusy: false, showContinueButton: true });
                     await this.sessionManager.updateSession(session);
-                    return; // Wait for user to press "Continue"
+                    return; // Выходим, ждем команды пользователя
                 }
 
                 await this.executeTool(functionCall, session.id);
 
             } else if (responseParts?.some(p => p.text && !p.thought)) {
                 this.webviewProvider.postSystemMessage('Task complete (model provided a final answer).');
-                await this.sessionManager.updateSession(session); // Save final answer
+                await this.sessionManager.updateSession(session); // Сохраняем финальный ответ
                 this.finishRequest();
             } else {
                  this.webviewProvider.postErrorMessage('Model returned an empty or invalid response. Stopping.');
@@ -249,7 +226,32 @@ export class AgentOrchestrator {
                  this.finishRequest();
             }
         } catch (error: any) {
-            this.handleError(error);
+            // Instead of looping, report the error and PAUSE to allow for user intervention.
+            this.webviewProvider.postErrorMessage(`An error occurred during model generation: ${error.message}`);
+            
+            if (!session) {
+                this.handleError(new Error(`Critical: Session not found while handling a generation error.`));
+                return;
+            }
+
+            // Add a "function response" with the error details to the history
+            session.messages.push({
+                role: 'function',
+                parts: [{
+                    functionResponse: {
+                        name: 'error_handler', // A generic name for generation/syntax errors
+                        response: {
+                            error: `The previous attempt to generate a response or function call failed. You must analyze the error and correct your approach. Error details: ${error.message}`
+                        }
+                    }
+                }]
+            });
+
+            // ALWAYS pause on error to prevent infinite loops and allow for debugging.
+            this.webviewProvider.postSystemMessage("**PAUSED ON ERROR**: Press 'Continue' to let the agent retry.", true);
+            this.webviewProvider.updateUIState({ isBusy: false, showContinueButton: true });
+            await this.sessionManager.updateSession(session);
+            return; // Exit the loop and wait for the user to press "Continue"
         }
     }
 
