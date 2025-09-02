@@ -130,7 +130,7 @@ export class AgentOrchestrator {
             return;
         }
 
-        const MAX_TURNS = 20; // Ограничение на количество шагов в рамках ОДНОГО запроса
+        const MAX_TURNS = 50; // Ограничение на количество шагов в рамках ОДНОГО запроса
         if (this.turnCounter >= MAX_TURNS) {
             this.webviewProvider.postErrorMessage('Agent reached maximum turn limit for this request.');
             this.finishRequest();

@@ -86,24 +86,29 @@ export class GeminiCliService implements IGeminiService {
             const finishReason = candidate?.finishReason;
             const finishMessage = candidate?.finishMessage || '';
 
+            // This block handles cases where the model stops for a specific reason WITHOUT producing content.
+            // This is where MALFORMED_FUNCTION_CALL is caught.
             if ((!Array.isArray(parts) || parts.length === 0) && finishReason) {
-                let errorText = `Error: Model returned an unexpected response. Finish reason: ${finishReason}.`;
-                if (finishReason === 'MALFORMED_FUNCTION_CALL' && finishMessage) {
-                    errorText = `Error: The model attempted to call a function with an invalid format.\nDetails: ${finishMessage}`;
-                } else if (finishMessage) {
+                let errorText = `Model returned an unexpected response. Finish reason: ${finishReason}.`;
+                if (finishReason === 'MALFORMED_FUNCTION_CALL') {
+                    errorText = `The model attempted to call a function with an invalid format.`;
+                }
+                if (finishMessage) {
                     errorText += `\nDetails: ${finishMessage}`;
                 }
                 console.error(errorText, response.data);
-                return { parts: [{ text: `{"message": "${errorText}"}` }] };
+                throw new Error(errorText);
             }
+            
+            // This block handles cases where the response is empty for other, unknown reasons.
+            if (!Array.isArray(parts) || parts.length === 0) {
+                const errorText = `Model returned an unexpected or empty response format.`;
+                console.error(errorText, response.data);
+                throw new Error(errorText);
+            }
+
             const debugInfo = { requestPayload: payload, response: response.data };
             const debugMode = vscode.workspace.getConfiguration('aiContextAgent').get<boolean>('debugMode', true);
-
-            if (!Array.isArray(parts) || parts.length === 0) {
-                const errorText = `Error: Model returned an unexpected or empty response format.`;
-                console.error(errorText, response.data);
-                return { parts: [{ text: `{"message": "${errorText}"}` }] };
-            }
 
             const functionCallPart = parts.find(p => p.functionCall);
             const functionCall = functionCallPart ? functionCallPart.functionCall : undefined;
