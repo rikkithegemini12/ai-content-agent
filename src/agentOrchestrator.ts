@@ -187,6 +187,7 @@ export class AgentOrchestrator {
 
             const responseParts = response.parts;
             const functionCall = response.functionCall;
+            const toolCallError = response.toolCallError;
             
             // Добавляем ответ модели в историю
             if (responseParts) {
@@ -204,21 +205,43 @@ export class AgentOrchestrator {
                 }
             });
 
-            if (functionCall) {
+            if (toolCallError) {
+                // The model made a syntax error trying to call a tool.
+                // We need to report this back to the model so it can fix itself.
+                this.webviewProvider.postErrorMessage(toolCallError);
+
+                // Add a "function response" with the error details
+                session.messages.push({
+                    role: 'function',
+                    parts: [{
+                        functionResponse: {
+                            name: 'tool_code', // Generic name since we don't know what it tried to call
+                            response: {
+                                error: toolCallError
+                            }
+                        }
+                    }]
+                });
+
+                await this.sessionManager.updateSession(session);
+                // Immediately continue to the next step to let the model retry.
+                await this.runNextStep(session.id);
+
+            } else if (functionCall) {
                 this.webviewProvider.postSystemMessage(`Model requests to call tool: \`${functionCall.name}\`\n\`\`\`json\n${JSON.stringify(functionCall.args, null, 2)}\n\`\`\``, true);
 
                 if (session.debugMode) {
                     this.webviewProvider.postSystemMessage("**PAUSED**: Press 'Continue' to execute the action.", true);
                     this.webviewProvider.updateUIState({ isBusy: false, showContinueButton: true });
                     await this.sessionManager.updateSession(session);
-                    return; // Выходим, ждем команды пользователя
+                    return; // Wait for user to press "Continue"
                 }
 
                 await this.executeTool(functionCall, session.id);
 
             } else if (responseParts?.some(p => p.text && !p.thought)) {
                 this.webviewProvider.postSystemMessage('Task complete (model provided a final answer).');
-                await this.sessionManager.updateSession(session); // Сохраняем финальный ответ
+                await this.sessionManager.updateSession(session); // Save final answer
                 this.finishRequest();
             } else {
                  this.webviewProvider.postErrorMessage('Model returned an empty or invalid response. Stopping.');

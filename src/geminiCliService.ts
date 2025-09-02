@@ -90,14 +90,24 @@ export class GeminiCliService implements IGeminiService {
             // This is where MALFORMED_FUNCTION_CALL is caught.
             if ((!Array.isArray(parts) || parts.length === 0) && finishReason) {
                 let errorText = `Model returned an unexpected response. Finish reason: ${finishReason}.`;
+                
+                // If it's a malformed call, we'll return a specific error object
+                // that the orchestrator can use to inform the model, instead of crashing.
                 if (finishReason === 'MALFORMED_FUNCTION_CALL') {
                     errorText = `The model attempted to call a function with an invalid format.`;
+                    if (finishMessage) {
+                        errorText += `\nDetails: ${finishMessage}`;
+                    }
+                    console.error(errorText, response.data);
+                    // Return the special error, don't throw
+                    return { parts: null, toolCallError: errorText };
                 }
+
                 if (finishMessage) {
                     errorText += `\nDetails: ${finishMessage}`;
                 }
                 console.error(errorText, response.data);
-                throw new Error(errorText);
+                throw new Error(errorText); // For other errors, we still throw
             }
             
             // This block handles cases where the response is empty for other, unknown reasons.
