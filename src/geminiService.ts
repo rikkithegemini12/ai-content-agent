@@ -10,7 +10,7 @@ export interface ChatMessage {
 
 export interface GeminiResult {
     parts: any[] | null;
-    functionCall?: any;
+    functionCalls?: any[];
     debug?: {
         requestPayload?: any;
         response?: any;
@@ -81,41 +81,22 @@ export class GeminiService implements IGeminiService {
             });
 
             const candidate = response.data?.candidates?.[0];
-            const content = candidate?.content;
-            const parts = content?.parts;
-            const finishReason = candidate?.finishReason;
-            const finishMessage = candidate?.finishMessage || '';
-
-            // This block handles cases where the model stops for a specific reason WITHOUT producing content.
-            // This is where MALFORMED_FUNCTION_CALL is caught.
-            if ((!Array.isArray(parts) || parts.length === 0) && finishReason) {
-                let errorText = `Model returned an unexpected response. Finish reason: ${finishReason}.`;
-                if (finishReason === 'MALFORMED_FUNCTION_CALL') {
-                    errorText = `The model attempted to call a function with an invalid format.`;
-                }
-                if (finishMessage) {
-                    errorText += `\nDetails: ${finishMessage}`;
-                }
-                console.error(errorText, response.data);
-                throw new Error(errorText);
-            }
             
-            // This block handles cases where the response is empty for other, unknown reasons.
-            if (!Array.isArray(parts) || parts.length === 0) {
-                const errorText = `Model returned an unexpected or empty response format.`;
-                console.error(errorText, response.data);
-                throw new Error(errorText);
+            // If there's no valid candidate or content, we should throw an error.
+            if (!candidate || !candidate.content || !candidate.content.parts) {
+                const finishReason = candidate?.finishReason || 'NO_CANDIDATE';
+                const finishMessage = candidate?.finishMessage || 'Model returned no valid candidate.';
+                throw new Error(`Model returned invalid content. Finish reason: ${finishReason}. Details: ${finishMessage}`);
             }
 
+            const parts = candidate.content.parts;
+            const functionCalls = parts.filter((p: any) => p.functionCall).map((p: any) => p.functionCall);
             const debugInfo = { requestPayload: payload, response: response.data };
             const debugMode = vscode.workspace.getConfiguration('aiContextAgent').get<boolean>('debugMode', true);
 
-            const functionCallPart = parts.find(p => p.functionCall);
-            const functionCall = functionCallPart ? functionCallPart.functionCall : undefined;
-
             return {
                 parts: parts,
-                functionCall: functionCall,
+                functionCalls: functionCalls,
                 debug: debugMode ? debugInfo : undefined
             };
 

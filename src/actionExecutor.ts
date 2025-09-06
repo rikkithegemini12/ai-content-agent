@@ -49,8 +49,9 @@ export class ActionExecutor implements IActionExecutor {
                 break;
             default:
                 const unknownType = (action as any).type;
-                this.webviewProvider.postErrorMessage(`Unknown action type received from model: '${unknownType}'`);
-                result = `ERROR: Unknown action type '${unknownType}'`;
+                const errorMessage = `ERROR: The model requested to call an unknown tool: '${unknownType}'. Please check the available tool definitions.`;
+                this.webviewProvider.postErrorMessage(errorMessage);
+                result = errorMessage;
         }
 
         // Если файл был изменен, добавляем диагностику
