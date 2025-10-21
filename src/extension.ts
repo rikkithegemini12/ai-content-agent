@@ -74,6 +74,15 @@ export function activate(context: vscode.ExtensionContext) {
         if (e.affectsConfiguration('aiContextAgent.authMethod')) {
             updateGeminiService();
             vscode.window.showInformationMessage('AI Context Agent: Authentication method updated.');
+        } else if (
+            e.affectsConfiguration('aiContextAgent.geminiCliCredPath') ||
+            e.affectsConfiguration('aiContextAgent.geminiCliProjectId')
+        ) {
+            // Если используется GeminiCliService, обновляем его конфигурацию
+            if (geminiService instanceof GeminiCliService) {
+                geminiService.updateConfiguration();
+                vscode.window.showInformationMessage('AI Context Agent: Gemini CLI settings updated.');
+            }
         }
     }));
 

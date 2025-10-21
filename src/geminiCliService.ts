@@ -39,11 +39,37 @@ export class GeminiCliService implements IGeminiService {
     private authClient: OAuth2Client;
     private projectId: string | null = null;
     private credentials: OAuthCredentials | null = null;
-    private credPath: string;
+    private credPath: string = ''; // Инициализируем пустой строкой
 
     constructor() {
         this.authClient = new OAuth2Client(OAUTH_CLIENT_ID, OAUTH_CLIENT_SECRET, OAUTH_REDIRECT_URI);
-        this.credPath = path.join(os.homedir(), '.gemini', 'oauth_creds.json');
+        this.updateConfiguration(); // Загружаем конфигурацию при создании
+    }
+
+    /**
+     * Обновляет внутреннюю конфигурацию сервиса на основе настроек VS Code.
+     * Также сбрасывает кэшированные учетные данные, чтобы они были перезагружены с новым путем.
+     */
+    public updateConfiguration(): void {
+        const config = vscode.workspace.getConfiguration('aiContextAgent');
+
+        let credPathFromConfig = config.get<string>('geminiCliCredPath');
+        if (credPathFromConfig) {
+            // Заменяем тильду на домашний каталог
+            if (credPathFromConfig.startsWith('~')) {
+                this.credPath = path.join(os.homedir(), credPathFromConfig.slice(1));
+            } else {
+                this.credPath = credPathFromConfig;
+            }
+        } else {
+            // Путь по умолчанию
+            this.credPath = path.join(os.homedir(), '.gemini', 'oauth_creds.json');
+        }
+
+        this.projectId = config.get<string>('geminiCliProjectId') || null;
+        
+        // Сбрасываем учетные данные, так как путь мог измениться
+        this.credentials = null; 
     }
 
     public async generateResponse(
@@ -117,7 +143,7 @@ export class GeminiCliService implements IGeminiService {
                 });
             }
         } catch (error: any) {
-            throw new Error('Не удалось загрузить учетные данные Gemini CLI. Убедитесь, что вы вошли в систему через `gemini auth login`.');
+            throw new Error(`Не удалось загрузить учетные данные Gemini CLI из "${this.credPath}". Убедитесь, что вы вошли в систему через \`gemini auth login\` и путь указан верно.`);
         }
     }
 
@@ -168,7 +194,8 @@ export class GeminiCliService implements IGeminiService {
         if (this.projectId) {
             return this.projectId;
         }
-        const fallbackProjectId = "vasiliy-467708";
+        
+        const fallbackProjectId = "vasiliy-467708"; // Этот фоллбэк используется, только если и настройка пуста, и автоопределение не удалось.
         try {
             const res = await this.callEndpoint("loadCodeAssist", {
                 cloudaicompanionProject: "default",

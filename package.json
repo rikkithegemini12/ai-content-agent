@@ -6,7 +6,7 @@
   "publisher": "ZugDuk",
   "icon": "icon.png",
   "engines": {
-    "vscode": "^1.75.0"
+    "vscode": "^1.95.0"
   },
   "categories": [
     "Other"
@@ -117,6 +117,18 @@
           "default": "",
           "description": "Gemini API Key (используется только если выбран метод 'apiKey')",
           "order": 1
+        },
+        "aiContextAgent.geminiCliCredPath": {
+          "type": "string",
+          "default": "~/.gemini/oauth_creds.json",
+          "description": "Путь к файлу учетных данных Gemini CLI (oauth_creds.json).",
+          "order": 1.1
+        },
+        "aiContextAgent.geminiCliProjectId": {
+          "type": "string",
+          "default": "",
+          "description": "Project ID для Gemini CLI. Если пусто, будет предпринята попытка автообнаружения.",
+          "order": 1.2
         },
         "aiContextAgent.roles": {
           "type": "object",
